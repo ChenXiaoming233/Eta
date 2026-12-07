@@ -399,6 +399,27 @@ class RemoteModelFetcherTest {
     }
 
     @Test
+    fun explicitTopLevelLevelsWinOverBudgetInference() {
+        val model = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[{"id":"budget-model",
+               "supported_parameters":["thinking_budget"],
+               "reasoning_levels":["none","low","high"]}]}"""
+        ).single()
+
+        val capabilities = requireNotNull(model.reasoningCapabilities)
+        assertTrue(capabilities.supportsBudget)
+        assertEquals(
+            listOf(
+                ReasoningEffort.OFF,
+                ReasoningEffort.DEFAULT,
+                ReasoningEffort.LOW,
+                ReasoningEffort.HIGH,
+            ),
+            capabilities.selectableEfforts,
+        )
+    }
+
+    @Test
     fun parsesTopLevelSupportedReasoningLevels() {
         val model = RemoteModelFetcher.parseOpenAiModels(
             """{"data":[{"id":"auto/deepseek-flash","reasoning":true,
@@ -513,6 +534,68 @@ class RemoteModelFetcherTest {
             capabilities.supportedEfforts,
         )
         assertFalse(ReasoningEffort.MINIMAL in capabilities.supportedEfforts)
+    }
+
+    @Test
+    fun knownMandatoryRuleSurvivesRemoteMetadataWithoutNamedEfforts() {
+        val model = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[{"id":"gpt-6-astra","reasoning":{"default_enabled":true},
+               "reasoning_levels":["none","minimal"]}]}"""
+        ) { modelId ->
+            ReasoningCapabilityResolver.knownCapabilities(ProviderSourceTypes.OPENAI, modelId)
+        }.single()
+
+        val capabilities = requireNotNull(model.reasoningCapabilities)
+        assertTrue(capabilities.mandatory)
+        assertFalse(capabilities.canDisable)
+        assertFalse(ReasoningEffort.OFF in capabilities.selectableEfforts)
+        assertTrue(ReasoningEffort.MAX in capabilities.selectableEfforts)
+    }
+
+    @Test
+    fun toggleOnlyCatalogRuleDoesNotUseTopLevelNamedEfforts() {
+        val model = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[{"id":"kimi-k2.6","reasoning_levels":["none","low","high"]}]}"""
+        ) { modelId ->
+            ReasoningCapabilityResolver.knownCapabilities(ProviderSourceTypes.MOONSHOT, modelId)
+        }.single()
+
+        assertEquals(
+            listOf(ReasoningEffort.OFF, ReasoningEffort.DEFAULT),
+            requireNotNull(model.reasoningCapabilities).selectableEfforts,
+        )
+    }
+
+    @Test
+    fun topLevelLevelsWithoutOffDoNotInferItFromAnEmptyReasoningObject() {
+        val model = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[{"id":"custom-thinking","reasoning":{},"reasoning_levels":["low"]}]}"""
+        ).single()
+
+        assertEquals(
+            listOf(ReasoningEffort.DEFAULT, ReasoningEffort.LOW),
+            requireNotNull(model.reasoningCapabilities).selectableEfforts,
+        )
+    }
+
+    @Test
+    fun grokCatalogIgnoresOpenAiTopLevelReasoningLevels() {
+        val model = RemoteModelFetcher.parseGrokModels(
+            """{"data":[{"id":"grok-example","reasoning_levels":["none","low"]}]}"""
+        ).single()
+
+        assertFalse(model.supportsReasoning)
+        assertEquals(null, model.reasoningCapabilities)
+    }
+
+    @Test
+    fun anthropicCatalogIgnoresOpenAiTopLevelReasoningLevels() {
+        val model = RemoteModelFetcher.parseAnthropicModels(
+            """{"data":[{"id":"claude-example","reasoning_levels":["none","low"]}]}"""
+        ).single()
+
+        assertFalse(model.supportsReasoning)
+        assertEquals(null, model.reasoningCapabilities)
     }
 
     @Test

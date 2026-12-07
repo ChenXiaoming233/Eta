@@ -109,6 +109,7 @@ class RemoteModelReconciliationTest {
         )
         val existing = model("local-id", "auto/deepseek-flash", ModelSource.REMOTE).copy(
             reasoning = true,
+            reasoningOverride = true,
             reasoningCapabilitiesOverride = override,
         )
         val remoteCapabilities = ModelReasoningCapabilities(
@@ -128,6 +129,7 @@ class RemoteModelReconciliationTest {
 
         assertEquals("local-id", merged.id)
         assertEquals(override, merged.reasoningCapabilitiesOverride)
+        assertEquals(override.selectableEfforts, merged.effectiveReasoningCapabilities?.selectableEfforts)
         assertEquals(remoteCapabilities, merged.reasoningCapabilities)
         assertEquals(ModelSource.REMOTE, merged.source)
     }
