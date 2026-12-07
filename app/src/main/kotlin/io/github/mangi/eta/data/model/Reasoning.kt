@@ -81,6 +81,7 @@ data class ModelReasoningCapabilities(
     val supportsBudget: Boolean = false,
     val maxBudgetTokens: Int? = null,
     val supportsMaxTokens: Boolean? = null,
+    val supportsEnableThinking: Boolean = false,
 ) {
     val selectableEfforts: List<ReasoningEffort>
         get() = buildList {

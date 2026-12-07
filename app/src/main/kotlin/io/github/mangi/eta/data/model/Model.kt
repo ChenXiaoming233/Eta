@@ -37,7 +37,9 @@ data class Model(
     val effectiveReasoningCapabilities: ModelReasoningCapabilities?
         get() = when (reasoningOverride) {
             false -> null
-            true -> reasoningCapabilitiesOverride ?: ModelReasoningCapabilities()
+            true -> (reasoningCapabilitiesOverride ?: ModelReasoningCapabilities()).copy(
+                supportsEnableThinking = reasoningCapabilities?.supportsEnableThinking == true,
+            )
             null -> reasoningCapabilities
         }
 

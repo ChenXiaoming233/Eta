@@ -36,7 +36,14 @@ internal object ProviderReasoning {
             ProviderSourceTypes.STEPFUN -> applyStepFun(request, config, effort)
             ProviderSourceTypes.OPENAI -> applyNamedReasoningEffort(request, effort)
             ProviderSourceTypes.XAI -> applyNamedReasoningEffort(request, effort)
-            ProviderSourceTypes.CUSTOM -> applyNamedReasoningEffort(request, effort)
+            ProviderSourceTypes.CUSTOM -> {
+                if (effort == ReasoningEffort.OFF && config.reasoningCapabilities?.supportsEnableThinking == true) {
+                    request.put("enable_thinking", false)
+                    request.remove("reasoning_effort")
+                } else {
+                    applyNamedReasoningEffort(request, effort)
+                }
+            }
         }
     }
 

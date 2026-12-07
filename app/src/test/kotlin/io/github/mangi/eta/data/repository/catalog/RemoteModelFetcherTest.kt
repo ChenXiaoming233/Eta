@@ -399,6 +399,23 @@ class RemoteModelFetcherTest {
     }
 
     @Test
+    fun budgetParametersAloneDeclareReasoningSupport() {
+        for (parameter in listOf("reasoning_budget", "thinking_budget")) {
+            val model = RemoteModelFetcher.parseOpenAiModels(
+                """{"data":[{"id":"budget-model","supported_parameters":["$parameter"]}]}""",
+            ).single()
+
+            val capabilities = requireNotNull(model.reasoningCapabilities)
+            assertTrue(capabilities.supportsBudget)
+            assertEquals(
+                listOf(ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH, ReasoningEffort.XHIGH, ReasoningEffort.MAX),
+                capabilities.supportedEfforts,
+            )
+            assertEquals(parameter, true, model.reasoning)
+        }
+    }
+
+    @Test
     fun explicitTopLevelLevelsWinOverBudgetInference() {
         val model = RemoteModelFetcher.parseOpenAiModels(
             """{"data":[{"id":"budget-model",

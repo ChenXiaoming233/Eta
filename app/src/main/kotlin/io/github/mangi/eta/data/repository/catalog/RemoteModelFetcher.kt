@@ -360,13 +360,14 @@ internal object RemoteModelFetcher {
         val architecture = this["architecture"]?.jsonObjectOrNull()
         val supportedParameters = stringList("supported_parameters", "supportedParameters").orEmpty()
         val reasoningMetadata = this["reasoning"]?.jsonObjectOrNull()
+        val supportsBudget = supportedParameters.any { it == "thinking_budget" || it == "reasoning_budget" }
+        val supportsEnableThinking = "enable_thinking" in supportedParameters
         val declaredReasoning = boolean("reasoning", "thinking", "supports_reasoning")
+            ?: true.takeIf { supportsBudget || supportsEnableThinking }
             ?: supportedParameters.supportsAny(
                 "reasoning",
                 "reasoning_effort",
                 "include_reasoning",
-                "enable_thinking",
-                "thinking_budget",
             )
         val reasoning = declaredReasoning
             ?: reasoningMetadata?.let { true }
@@ -399,7 +400,8 @@ internal object RemoteModelFetcher {
             reasoning = reasoning,
             reasoningCapabilities = parseReasoningCapabilities(
                 metadata = reasoningMetadata,
-                supportedParameters = supportedParameters,
+                supportsBudget = supportsBudget,
+                supportsEnableThinking = supportsEnableThinking,
                 knownCapabilities = knownReasoningCapabilities(modelId).takeUnless { declaredReasoning == false },
                 topLevelEfforts = topLevelReasoningEfforts.takeUnless { declaredReasoning == false }.orEmpty(),
             ),
@@ -450,15 +452,12 @@ internal object RemoteModelFetcher {
 
     private fun parseReasoningCapabilities(
         metadata: JsonObject?,
-        supportedParameters: List<String>,
+        supportsBudget: Boolean,
+        supportsEnableThinking: Boolean,
         knownCapabilities: ModelReasoningCapabilities?,
         topLevelEfforts: List<ReasoningEffort>,
     ): ModelReasoningCapabilities? {
-        val supportsBudget = supportedParameters.any {
-            it == "thinking_budget" || it == "reasoning_budget"
-        }
-        val supportsToggle = "enable_thinking" in supportedParameters
-        if (metadata == null && !supportsBudget && !supportsToggle && topLevelEfforts.isEmpty()) return null
+        if (metadata == null && !supportsBudget && !supportsEnableThinking && topLevelEfforts.isEmpty()) return null
         val declaredEfforts = metadata
             ?.stringList("supported_efforts", "supportedEfforts")
             .orEmpty()
@@ -482,7 +481,7 @@ internal object RemoteModelFetcher {
         }
         val mandatory = metadata?.boolean("mandatory") ?: catalogCapabilities?.mandatory ?: false
         val canDisable = when {
-            supportsToggle || ReasoningEffort.OFF in declaredEfforts -> true
+            supportsEnableThinking || ReasoningEffort.OFF in declaredEfforts -> true
             catalogCapabilities != null -> catalogCapabilities.canDisable
             useTopLevelEfforts -> ReasoningEffort.OFF in topLevelEfforts
             else -> metadata != null
@@ -503,6 +502,7 @@ internal object RemoteModelFetcher {
             ) ?: catalogCapabilities?.maxBudgetTokens,
             supportsMaxTokens = metadata?.boolean("supports_max_tokens", "supportsMaxTokens")
                 ?: catalogCapabilities?.supportsMaxTokens,
+            supportsEnableThinking = supportsEnableThinking,
         )
     }
 

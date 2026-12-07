@@ -125,11 +125,11 @@ OpenAI 请求按当前模型能力配置编码思考档位，不另行维护请�
 
 推理界面展示 Provider 返回的可见推理内容，不由 Eta 生成或补写。
 
-Chat Completions 与 Responses 共用的通用 OpenAI 兼容目录依次采用用户手动覆盖、远端 `reasoning.supported_efforts` / `reasoning.supportedEfforts` 的具名档位、内置目录或模型规则、顶层 `supported_reasoning_levels[].effort`、顶层 `reasoning_levels[]`，最后才根据预算参数推断档位。刷新时保留用户覆盖。两个顶层字段取第一组包含有效具名档位的数组。采用内置规则时，仅支持开关的模型只显示 Off 和 Default。仅声明 `thinking_budget` 或 `reasoning_budget` 且缺少其他档位时沿用五档预算推断。Grok 订阅和 Anthropic 专用目录各自解析推理能力。
+Chat Completions 与 Responses 共用的通用 OpenAI 兼容目录依次采用用户手动覆盖、远端 `reasoning.supported_efforts` / `reasoning.supportedEfforts` 的具名档位、内置目录或模型规则、顶层 `supported_reasoning_levels[].effort`、顶层 `reasoning_levels[]`，最后才根据预算参数推断档位。刷新时保留用户覆盖。两个顶层字段取第一组包含有效具名档位的数组。采用内置规则时，仅支持开关的模型只显示 Off 和 Default。远端未明确标记为不支持推理时，仅声明 `thinking_budget` 或 `reasoning_budget` 即可在模型设置页识别为支持推理。缺少其他档位时沿用五档预算推断。Grok 订阅和 Anthropic 专用目录各自解析推理能力。
 
-采用顶层档位时，该组的 `none` 或 `off`、或者远端明确支持的思考开关可启用 Off。远端 `reasoning.mandatory` 缺省时继承所采用的内置规则。最终 `mandatory=true` 时隐藏 Off。仅声明支持思考且没有可用能力或规则的模型只显示 Default。实际关闭推理的请求由各协议编码。
+采用顶层档位时，该组的 `none` 或 `off`、或者远端明确支持的思考开关可启用 Off。远端 `reasoning.mandatory` 缺省时继承所采用的内置规则。最终 `mandatory=true` 时隐藏 Off。仅声明支持思考且没有可用能力或规则的模型只显示 Default。自定义 Chat Completions 网关的目录在 `supported_parameters` 声明 `enable_thinking` 时，Off 发送 `"enable_thinking": false`。其余可关闭的自定义 Chat Completions 模型使用 `"reasoning_effort": "none"`。已有连接刷新模型目录后即可读取开关声明。
 
-Responses 支持 `reasoning_summary_text.delta` 和 `reasoning_text.delta`；终态读取 reasoning item 的 `summary[]` 与 `content[].reasoning_text`，并兼容旧接口的单字段 `reasoning_text`。标准内容与旧字段同时存在时不重复追加，终态仍按 item 和内容块身份校准流式结果。Responses 只对精确命中官方目录且未被远端显式标记为 `reasoning:false` 的模型补齐推理能力，不会因 Endpoint 类型而假定所有模型支持推理。
+Responses 支持 `reasoning_summary_text.delta` 和 `reasoning_text.delta`；终态读取 reasoning item 的 `summary[]` 与 `content[].reasoning_text`，并兼容旧接口的单字段 `reasoning_text`。标准内容与旧字段同时存在时不重复追加，终态仍按 item 和内容块身份校准流式结果。仅凭 Responses 端点类型推断能力时，Eta 只对精确命中官方目录且未被远端显式标记为 `reasoning:false` 的模型补齐推理能力；已识别 Provider 的通用目录仍按上一段采用模型家族规则。Eta 不会因 Endpoint 类型而假定所有模型支持推理。
 
 Chat Completions 消费 `reasoning_content`，并兼容 `reasoning` 和 `reasoning_details` 中的可见文本或摘要；同一分片同时包含多种表示时只显示一次。Anthropic 消费 `content_block_start` 中已有的文字及后续 `thinking_delta` / `text_delta`，思考签名和加密内容不作为文字展示。各协议共用 SSE 分帧，支持多行 `data:`、注释心跳和 UTF-8；正文、思考、工具的解释仍由各自 Provider 负责。Chat 在 `finish_reason` 到达时结束可见块，再接收用量与 `[DONE]`；Responses 和 Anthropic 收到各自终态事件后立即收尾，不等待连接关闭。缺少合法终态或 Anthropic 可见/工具块未闭合时返回未完成错误。
 

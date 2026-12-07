@@ -193,7 +193,7 @@ rootfs 内文件归 root 所有，Linux 工具环境页还提供只读的文件�
 
 聊天会话保存独立的 `ReasoningEffort`，输入栏按当前 Provider、端点和模型能力显示 `Thinking · Off / Default / Low / Medium / High / XHigh / Max` 的实际子集。模型不支持推理时不显示入口；强制推理且没有可调档位的模型只显示不可点击的 `Thinking · Default`。模型切换或远端能力刷新后，已保存但不再合法的档位会向下裁剪到最近的有效档位，没有可比档位时回到 `Default`。
 
-能力解析依次采用远端精确元数据、内置模型目录、Provider 与模型家族规则，最后安全降级。`Default` 保留供应商或高级自定义请求体的默认行为；显式档位在请求体合并完成后应用，因此会话选择是最终覆盖。Room、Runtime Bundle、RemotePreferences JSON 和外部归档同时保留旧 `thinkingEnabled` 布尔投影，旧 `true/false` 分别解释为 `Default/Off`；强制推理模型收到 `Off` 时直接报告配置错误。
+能力解析依次采用用户手动覆盖、远端 `reasoning.supported_efforts` / `reasoning.supportedEfforts` 的具名档位、内置模型目录或 Provider 与模型家族规则、远端顶层 `supported_reasoning_levels[].effort` 与 `reasoning_levels[]`、预算参数推断，最后安全降级；字段细节与合并规则见[运行时能力解析](AGENT_RUNTIME.md#会话级-thinking-effort)。`Default` 保留供应商或高级自定义请求体的默认行为；显式档位在请求体合并完成后应用，因此会话选择是最终覆盖。Room、Runtime Bundle、RemotePreferences JSON 和外部归档同时保留旧 `thinkingEnabled` 布尔投影，旧 `true/false` 分别解释为 `Default/Off`；强制推理模型收到 `Off` 时直接报告配置错误。
 
 唤醒态由独立的全屏透明边缘光层和底部波纹层组成；竖屏入场先从右侧电源键高度向周围扩散半透明光晕，再由亮光沿右边缘快速下行，抵达底部后展开彩光与波纹。光晕先快后缓地扩展，在右侧光带抵达底部后继续渐退。首次边缘入场独立于语音识别状态播放，波纹按边缘抵达时间启动；底部彩光的顶部自然淡出，入场描边随后消失，避免形成固定高度的亮色背景。同一浮窗内重新切回语音直接恢复底部效果。三条建议在输入区上方错时入场，随 IME 和输入区一起移动。键盘态在首次入场结束后隐藏聆听光效并保留建议。语音态只在左侧显示白色“聆听中”或识别中的临时文字。底部波纹使用打包的着色器、配色纹理和数值动画轨道，通过 Android RuntimeShader 在硬件画布绘制；音量只在绘制阶段消费。软件画布或效果加载失败时跳过波纹并记录受控错误，不影响语音和文本交互。系统明确配置的识别服务即使没有声明绑定权限也可使用，未配置的外部服务仍要求绑定权限。
 

@@ -19,6 +19,12 @@ import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
+import io.github.mangi.eta.data.model.Model
+import io.github.mangi.eta.data.model.ModelReasoningCapabilities
+import io.github.mangi.eta.data.model.ProviderSourceTypes
+import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
+import io.github.mangi.eta.data.repository.catalog.RemoteModelFetcher
 
 class OpenAiChatCompletionsProviderTest {
     @Test
@@ -404,6 +410,38 @@ class OpenAiChatCompletionsProviderTest {
                 request.getJSONObject("stream_options").getBoolean("include_usage")
             )
         }
+    }
+
+    @Test
+    fun offUsesTheThinkingSwitchDeclaredByTheGatewayCatalog() {
+        val (switchModel, effortModel) = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[
+               {"id":"switch-model","supported_parameters":["enable_thinking"],"reasoning_levels":["low","high"]},
+               {"id":"effort-model","reasoning_levels":["none","low","high"]}
+            ]}""",
+        )
+
+        fun offRequest(model: Model): JSONObject {
+            val capabilities = requireNotNull(ReasoningCapabilityResolver.resolve(ProviderSourceTypes.CUSTOM, model))
+            assertTrue(ReasoningEffort.OFF in capabilities.selectableEfforts)
+            val request = providerRequest("https://gateway.example/v1") {
+                it.copy(model = model.modelId, reasoningEffort = ReasoningEffort.OFF, reasoningCapabilities = capabilities)
+            }
+            return OpenAiChatCompletionsProvider.buildRequestJson(request.config, request.messages, request.tools)
+        }
+
+        val overriddenModel = switchModel.copy(
+            reasoningOverride = true,
+            reasoningCapabilitiesOverride = ModelReasoningCapabilities(canDisable = true),
+        )
+        for (model in listOf(switchModel, overriddenModel)) {
+            val request = offRequest(model)
+            assertEquals(false, request.getBoolean("enable_thinking"))
+            assertEquals(false, request.has("reasoning_effort"))
+        }
+        val request = offRequest(effortModel)
+        assertEquals("none", request.getString("reasoning_effort"))
+        assertEquals(false, request.has("enable_thinking"))
     }
 
     @Test
