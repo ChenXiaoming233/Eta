@@ -445,6 +445,9 @@ internal object OfficialModelCatalog {
     fun enrich(provider: ProviderSetting, models: List<Model>): List<Model> =
         enrich(catalogId = catalogIdFor(provider), models = models)
 
+    internal fun reasoningSourceType(provider: ProviderSetting): String =
+        catalogIdFor(provider) ?: ProviderSourceTypes.CUSTOM
+
     internal fun enrich(catalogId: String?, models: List<Model>): List<Model> {
         if (catalogId == null) return models
         val officialById = modelsByCatalogId[catalogId]

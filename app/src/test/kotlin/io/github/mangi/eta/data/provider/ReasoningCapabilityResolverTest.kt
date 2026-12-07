@@ -5,7 +5,9 @@ import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReasoningCapabilityResolverTest {
@@ -189,10 +191,13 @@ class ReasoningCapabilityResolverTest {
             listOf(ReasoningEffort.DEFAULT),
             resolve(ProviderSourceTypes.MINIMAX, "MiniMax-M3").selectableEfforts,
         )
+        val unknown = resolve(ProviderSourceTypes.CUSTOM, "unknown-thinking-model")
         assertEquals(
             listOf(ReasoningEffort.DEFAULT),
-            resolve(ProviderSourceTypes.CUSTOM, "unknown-thinking-model").selectableEfforts,
+            unknown.selectableEfforts,
         )
+        assertFalse(unknown.mandatory)
+        assertFalse(unknown.canDisable)
     }
 
     @Test
@@ -218,6 +223,8 @@ class ReasoningCapabilityResolverTest {
             listOf(ReasoningEffort.DEFAULT, ReasoningEffort.MEDIUM),
             resolved?.selectableEfforts,
         )
+        assertTrue(resolved?.mandatory == true)
+        assertFalse(ReasoningEffort.OFF in requireNotNull(resolved).selectableEfforts)
     }
 
     @Test

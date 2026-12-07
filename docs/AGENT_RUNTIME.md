@@ -123,7 +123,11 @@ Responses 请求固定使用 `stream:true`、`store:false`，不发送 `previous
 
 OpenAI 请求按当前模型能力配置编码思考档位，不另行维护请求层的型号白名单；Codex 使用账号目录提供的档位，服务端拒绝会如实返回。
 
-推理界面展示 Provider 返回的可见推理内容，不由 Eta 生成或补写。Responses 支持 `reasoning_summary_text.delta` 和 `reasoning_text.delta`；终态读取 reasoning item 的 `summary[]` 与 `content[].reasoning_text`，并兼容旧接口的单字段 `reasoning_text`。标准内容与旧字段同时存在时不重复追加，终态仍按 item 和内容块身份校准流式结果。Responses 只对精确命中官方目录且未被远端显式标记为 `reasoning:false` 的模型补齐推理能力，不会因 Endpoint 类型而假定所有模型支持推理。
+推理界面展示 Provider 返回的可见推理内容，不由 Eta 生成或补写。
+
+Chat Completions 与 Responses 共用的通用 OpenAI 兼容目录，按用户手动覆盖、远端 `reasoning` 对象的 `supported_efforts` / `supportedEfforts`、内置目录或模型规则、顶层 `supported_reasoning_levels[].effort`、顶层 `reasoning_levels[]` 的顺序确定推理档位：用户覆盖在刷新时保留；远端字段已声明有效档位时直接采用；顶层字段按先后读取第一组包含有效具名档位的数组，只用于补齐既有远端字段、官方目录或模型规则未提供的档位。采用该组档位时，其中的 `none` 或 `off` 声明可关闭思考，显式 `mandatory=true` 优先；能力缺失且无规则命中时，声明支持思考的模型只提供 Default。该段描述的是目录导入与可选档位，实际关闭推理的请求编码仍由各协议分别处理。
+
+Responses 支持 `reasoning_summary_text.delta` 和 `reasoning_text.delta`；终态读取 reasoning item 的 `summary[]` 与 `content[].reasoning_text`，并兼容旧接口的单字段 `reasoning_text`。标准内容与旧字段同时存在时不重复追加，终态仍按 item 和内容块身份校准流式结果。Responses 只对精确命中官方目录且未被远端显式标记为 `reasoning:false` 的模型补齐推理能力，不会因 Endpoint 类型而假定所有模型支持推理。
 
 Chat Completions 消费 `reasoning_content`，并兼容 `reasoning` 和 `reasoning_details` 中的可见文本或摘要；同一分片同时包含多种表示时只显示一次。Anthropic 消费 `content_block_start` 中已有的文字及后续 `thinking_delta` / `text_delta`，思考签名和加密内容不作为文字展示。各协议共用 SSE 分帧，支持多行 `data:`、注释心跳和 UTF-8；正文、思考、工具的解释仍由各自 Provider 负责。Chat 在 `finish_reason` 到达时结束可见块，再接收用量与 `[DONE]`；Responses 和 Anthropic 收到各自终态事件后立即收尾，不等待连接关闭。缺少合法终态或 Anthropic 可见/工具块未闭合时返回未完成错误。
 

@@ -21,6 +21,7 @@ import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.provider.OfficialModelCatalog
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
+import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
@@ -147,8 +148,17 @@ internal object RemoteModelFetcher {
     }
 
     internal fun parseOpenAiModels(body: String): List<Model> =
+        parseOpenAiModels(body) { null }
+
+    internal fun parseOpenAiModels(
+        body: String,
+        knownReasoningCapabilities: (String) -> ModelReasoningCapabilities?,
+    ): List<Model> =
         modelArray(body, "data").map { element ->
-            element.jsonObjectOrNull()?.toModel(defaultOwnedBy = null)
+            element.jsonObjectOrNull()?.toModel(
+                defaultOwnedBy = null,
+                knownReasoningCapabilities = knownReasoningCapabilities,
+            )
                 ?: error(
                     AppStrings.get(
                         R.string.repo_err_provider_catalog_invalid_entry,
@@ -240,7 +250,15 @@ internal object RemoteModelFetcher {
             ProviderConnectionProfile.XAI_GROK -> parseGrokModels(body) { count ->
                 AndroidAgentLogger.info("Provider catalog skipped unsupported protocols: count=$count")
             }
-            else -> OfficialModelCatalog.enrich(provider, parseOpenAiModels(body))
+            else -> {
+                val sourceType = OfficialModelCatalog.reasoningSourceType(provider)
+                OfficialModelCatalog.enrich(
+                    provider,
+                    parseOpenAiModels(body) { modelId ->
+                        ReasoningCapabilityResolver.knownCapabilities(sourceType, modelId)
+                    },
+                )
+            }
         }
     }
 
@@ -329,12 +347,27 @@ internal object RemoteModelFetcher {
         "ocr", "music", "moderation",
     )
 
-    private fun JsonObject.toModel(defaultOwnedBy: String?): Model? {
+    private fun JsonObject.toModel(
+        defaultOwnedBy: String?,
+        knownReasoningCapabilities: (String) -> ModelReasoningCapabilities? = { null },
+    ): Model? {
         val modelId = string("id")?.trim().orEmpty()
         if (modelId.isBlank()) return null
         val architecture = this["architecture"]?.jsonObjectOrNull()
         val supportedParameters = stringList("supported_parameters", "supportedParameters").orEmpty()
         val reasoningMetadata = this["reasoning"]?.jsonObjectOrNull()
+        val topLevelReasoningEfforts = readTopLevelReasoningEfforts()
+        val declaredReasoning = boolean("reasoning", "thinking", "supports_reasoning")
+            ?: supportedParameters.supportsAny(
+                "reasoning",
+                "reasoning_effort",
+                "include_reasoning",
+                "enable_thinking",
+                "thinking_budget",
+            )
+        val reasoning = declaredReasoning
+            ?: reasoningMetadata?.let { true }
+            ?: topLevelReasoningEfforts.takeIf { it.isNotEmpty() }?.let { true }
         return Model(
             id = UUID.randomUUID().toString(),
             modelId = modelId,
@@ -360,18 +393,18 @@ internal object RemoteModelFetcher {
             attachment = boolean("attachment", "vision", "supports_image_in"),
             toolCall = boolean("tool_call", "toolCall", "tools")
                 ?: supportedParameters.supportsAny("tools"),
-            reasoning = boolean("reasoning", "thinking", "supports_reasoning")
-                ?: supportedParameters.supportsAny(
-                    "reasoning",
-                    "reasoning_effort",
-                    "include_reasoning",
-                    "enable_thinking",
-                    "thinking_budget",
-                )
-                ?: reasoningMetadata?.let { true },
-            reasoningCapabilities = parseReasoningCapabilities(
-                metadata = reasoningMetadata,
-                supportedParameters = supportedParameters,
+            reasoning = reasoning,
+            reasoningCapabilities = resolveReasoningCapabilities(
+                metadataCapabilities = parseReasoningCapabilities(
+                    metadata = reasoningMetadata,
+                    supportedParameters = supportedParameters,
+                ),
+                knownCapabilities = knownReasoningCapabilities(modelId),
+                topLevelEfforts = if (declaredReasoning == false) {
+                    emptyList()
+                } else {
+                    topLevelReasoningEfforts
+                },
             ),
             structuredOutput = boolean("structured_output", "structuredOutput")
                 ?: supportedParameters.supportsAny("structured_outputs", "response_format"),
@@ -467,6 +500,48 @@ internal object RemoteModelFetcher {
             supportsMaxTokens = metadata?.boolean("supports_max_tokens", "supportsMaxTokens"),
         )
     }
+
+    private fun resolveReasoningCapabilities(
+        metadataCapabilities: ModelReasoningCapabilities?,
+        knownCapabilities: ModelReasoningCapabilities?,
+        topLevelEfforts: List<ReasoningEffort>,
+    ): ModelReasoningCapabilities? {
+        if (metadataCapabilities?.supportedEfforts?.isNotEmpty() == true) {
+            return metadataCapabilities
+        }
+        if (topLevelEfforts.isEmpty()) {
+            return metadataCapabilities
+        }
+        if (knownCapabilities != null) {
+            return metadataCapabilities?.copy(
+                supportedEfforts = knownCapabilities.supportedEfforts,
+            ) ?: knownCapabilities
+        }
+        val capabilities = metadataCapabilities ?: ModelReasoningCapabilities()
+        return capabilities.copy(
+            supportedEfforts = topLevelEfforts.filter { it != ReasoningEffort.OFF },
+            canDisable = !capabilities.mandatory &&
+                (capabilities.canDisable || ReasoningEffort.OFF in topLevelEfforts),
+        )
+    }
+
+    private fun JsonObject.readTopLevelReasoningEfforts(): List<ReasoningEffort> =
+        sequenceOf("supported_reasoning_levels", "reasoning_levels")
+            .mapNotNull { field -> this[field]?.jsonArrayOrNull()?.reasoningEfforts() }
+            .firstOrNull { efforts -> efforts.any { it != ReasoningEffort.OFF } }
+            .orEmpty()
+
+    private fun JsonArray.reasoningEfforts(): List<ReasoningEffort> =
+        mapNotNull { item ->
+            val wireValue = when (item) {
+                is JsonObject -> item.string("effort")
+                is JsonPrimitive -> item.contentOrNull
+                else -> null
+            }
+            ReasoningEffort.fromWireValue(wireValue)
+        }
+            .filter { it != ReasoningEffort.DEFAULT }
+            .distinct()
 
     private fun JsonObject.string(vararg names: String): String? =
         names.firstNotNullOfOrNull { name -> (this[name] as? JsonPrimitive)?.contentOrNull }

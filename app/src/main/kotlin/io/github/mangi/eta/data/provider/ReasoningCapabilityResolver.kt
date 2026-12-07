@@ -30,13 +30,20 @@ internal object ReasoningCapabilityResolver {
         if (model.effectiveReasoning != true) {
             return if (inferExactCatalogModel) catalogCapabilities(sourceType, model.modelId) else null
         }
-        return catalogCapabilities(sourceType, model.modelId)
-            ?: familyCapabilities(sourceType, model.modelId)
+        return knownCapabilities(sourceType, model.modelId)
             ?: ModelReasoningCapabilities(
                 defaultEnabled = true,
-                mandatory = true,
+                mandatory = false,
+                canDisable = false,
             )
     }
+
+    fun knownCapabilities(
+        sourceType: String,
+        modelId: String,
+    ): ModelReasoningCapabilities? =
+        catalogCapabilities(sourceType, modelId)
+            ?: familyCapabilities(sourceType, modelId)
 
     fun catalogCapabilities(
         sourceType: String,

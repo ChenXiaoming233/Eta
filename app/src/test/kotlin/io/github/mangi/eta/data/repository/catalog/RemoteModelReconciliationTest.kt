@@ -101,6 +101,37 @@ class RemoteModelReconciliationTest {
         assertSame(existing, merged.models)
     }
 
+    @Test
+    fun apiKeyRefreshKeepsLocalIdentityAndManualReasoningOverride() {
+        val override = ModelReasoningCapabilities(
+            supportedEfforts = listOf(ReasoningEffort.HIGH),
+            canDisable = true,
+        )
+        val existing = model("local-id", "auto/deepseek-flash", ModelSource.REMOTE).copy(
+            reasoning = true,
+            reasoningCapabilitiesOverride = override,
+        )
+        val remoteCapabilities = ModelReasoningCapabilities(
+            supportedEfforts = listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH),
+        )
+        val fetched = model("remote-id", "auto/deepseek-flash", ModelSource.REMOTE).copy(
+            reasoning = true,
+            reasoningCapabilities = remoteCapabilities,
+        )
+
+        val merged = reconcileRemoteModels(
+            existing = listOf(existing),
+            fetched = listOf(fetched),
+            adoptedModelIds = setOf(fetched.modelId),
+            authMode = ProviderAuthModes.API_KEY,
+        ).models.single()
+
+        assertEquals("local-id", merged.id)
+        assertEquals(override, merged.reasoningCapabilitiesOverride)
+        assertEquals(remoteCapabilities, merged.reasoningCapabilities)
+        assertEquals(ModelSource.REMOTE, merged.source)
+    }
+
     private fun model(id: String, modelId: String, source: ModelSource) =
         Model(id = id, modelId = modelId, displayName = modelId, source = source)
 }

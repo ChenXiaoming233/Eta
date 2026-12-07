@@ -6,6 +6,7 @@ import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.provider.OfficialModelCatalog
+import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -395,6 +396,123 @@ class RemoteModelFetcherTest {
             model.reasoningCapabilities?.selectableEfforts,
         )
         assertTrue(model.reasoningCapabilities?.supportsBudget == true)
+    }
+
+    @Test
+    fun parsesTopLevelSupportedReasoningLevels() {
+        val model = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[{"id":"auto/deepseek-flash","reasoning":true,
+               "supported_reasoning_levels":[{"effort":"none"},{"effort":"low"},{"effort":"high"},{"effort":"max"}]}]}"""
+        ).single()
+
+        assertTrue(model.supportsReasoning)
+        val capabilities = requireNotNull(model.reasoningCapabilities)
+        assertEquals(
+            listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX),
+            capabilities.supportedEfforts,
+        )
+        assertEquals(
+            listOf(
+                ReasoningEffort.OFF,
+                ReasoningEffort.DEFAULT,
+                ReasoningEffort.LOW,
+                ReasoningEffort.HIGH,
+                ReasoningEffort.MAX,
+            ),
+            capabilities.selectableEfforts,
+        )
+        assertFalse(capabilities.mandatory)
+        assertTrue(capabilities.canDisable)
+    }
+
+    @Test
+    fun parsesTopLevelReasoningLevelStrings() {
+        val model = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[{"id":"auto/deepseek-flash","reasoning_levels":["none","low","high"]}]}"""
+        ).single()
+
+        assertTrue(model.supportsReasoning)
+        val capabilities = requireNotNull(model.reasoningCapabilities)
+        assertEquals(listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH), capabilities.supportedEfforts)
+        assertEquals(
+            listOf(ReasoningEffort.OFF, ReasoningEffort.DEFAULT, ReasoningEffort.LOW, ReasoningEffort.HIGH),
+            capabilities.selectableEfforts,
+        )
+    }
+
+    @Test
+    fun existingReasoningEffortsWinOverTopLevelLevels() {
+        val model = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[{"id":"conflicting-model","reasoning":{"supported_efforts":["medium"]},
+               "supported_reasoning_levels":[{"effort":"none"},{"effort":"low"}],"reasoning_levels":["high"]}]}"""
+        ).single()
+
+        val capabilities = requireNotNull(model.reasoningCapabilities)
+        assertEquals(listOf(ReasoningEffort.MEDIUM), capabilities.supportedEfforts)
+        assertEquals(
+            listOf(ReasoningEffort.OFF, ReasoningEffort.DEFAULT, ReasoningEffort.MEDIUM),
+            capabilities.selectableEfforts,
+        )
+    }
+
+    @Test
+    fun topLevelReasoningLevelsUseFirstValidGroup() {
+        val models = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[
+              {"id":"first-valid",
+               "supported_reasoning_levels":[{"effort":"medium"},{"effort":"future"}],
+               "reasoning_levels":["none","low","high"]},
+              {"id":"fallback",
+               "supported_reasoning_levels":[{"effort":"none"},{"effort":"default"},{"effort":"future"}],
+               "reasoning_levels":["low","high"]},
+              {"id":"off-only","reasoning":true,"reasoning_levels":["none"]}
+            ]}"""
+        ).associateBy { it.modelId }
+
+        val first = requireNotNull(models.getValue("first-valid").reasoningCapabilities)
+        val fallback = requireNotNull(models.getValue("fallback").reasoningCapabilities)
+        assertEquals(listOf(ReasoningEffort.MEDIUM), first.supportedEfforts)
+        assertFalse(first.canDisable)
+        assertEquals(listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH), fallback.supportedEfforts)
+        assertFalse(fallback.canDisable)
+        assertEquals(null, models.getValue("off-only").reasoningCapabilities)
+    }
+
+    @Test
+    fun topLevelReasoningLevelsKeepExplicitMandatoryThinking() {
+        val model = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[{"id":"mandatory-model","reasoning":{"mandatory":true},
+               "reasoning_levels":["none","low","high"]}]}"""
+        ).single()
+
+        val capabilities = requireNotNull(model.reasoningCapabilities)
+        assertTrue(capabilities.mandatory)
+        assertFalse(capabilities.canDisable)
+        assertEquals(
+            listOf(ReasoningEffort.DEFAULT, ReasoningEffort.LOW, ReasoningEffort.HIGH),
+            capabilities.selectableEfforts,
+        )
+    }
+
+    @Test
+    fun knownCatalogRulesWinOverTopLevelReasoningLevels() {
+        val model = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[{"id":"gpt-5.5","reasoning":true,"reasoning_levels":["minimal"]}]}"""
+        ) { modelId ->
+            ReasoningCapabilityResolver.knownCapabilities(ProviderSourceTypes.OPENAI, modelId)
+        }.single()
+
+        val capabilities = requireNotNull(model.reasoningCapabilities)
+        assertEquals(
+            listOf(
+                ReasoningEffort.LOW,
+                ReasoningEffort.MEDIUM,
+                ReasoningEffort.HIGH,
+                ReasoningEffort.XHIGH,
+            ),
+            capabilities.supportedEfforts,
+        )
+        assertFalse(ReasoningEffort.MINIMAL in capabilities.supportedEfforts)
     }
 
     @Test
