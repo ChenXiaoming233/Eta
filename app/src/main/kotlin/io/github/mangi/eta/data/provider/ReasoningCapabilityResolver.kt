@@ -100,8 +100,11 @@ internal object ReasoningCapabilityResolver {
         inferExactCatalogModel: Boolean = false,
         chatCompletionsRule: ChatCompletionsReasoning? = null,
     ): ModelReasoningCapabilities? {
-        if (model.effectiveReasoning == false) return null
         val capabilities = model.effectiveReasoningCapabilities
+        if (chatCompletionsRule?.requiresModelReasoning == true) {
+            return capabilities ?: model.reasoningCapabilities ?: catalogCapabilities(sourceType, model.modelId)
+        }
+        if (model.effectiveReasoning == false) return null
         if (sourceType == ProviderSourceTypes.SILICONFLOW && usesSiliconFlowNamedEffort(model.modelId)) {
             val declared = capabilities ?: ModelReasoningCapabilities()
             val efforts = declared.supportedEfforts.ifEmpty {

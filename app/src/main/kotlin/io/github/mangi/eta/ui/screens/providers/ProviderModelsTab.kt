@@ -879,6 +879,8 @@ private fun ModelEditDialog(
     val displayNameState = remember(model.id, isNew) { TextFieldState(model.displayName) }
     val modelIdState = remember(model.id, isNew) { TextFieldState(model.modelId) }
     val chatCompletionsRule = ReasoningCapabilityResolver.chatCompletionsRule(provider, modelIdState.text.toString())
+    val requiresReasoning = chatCompletionsRule?.requiresModelReasoning == true
+    val canToggleReasoning = !isSaving && !requiresReasoning
     val availableEfforts = when {
         vertexGemini -> GeminiModelCapabilities.requestReasoningCapabilities(modelIdState.text.toString()).supportedEfforts
         nativeGemini -> GeminiModelCapabilities.configurableEfforts
@@ -908,6 +910,8 @@ private fun ModelEditDialog(
                 .orEmpty() + ReasoningEffort.DEFAULT
         )
     }
+    val effectiveReasoningEnabled = requiresReasoning || reasoningEnabled
+    val reasoningOverride = reasoningEnabled.takeIf { reasoningOverrideActive && (it || !requiresReasoning) }
     val contextError = contextWindowInputError(contextWindowOverrideTextState.text.toString())
 
     fun resetAutomaticReasoning() {
@@ -936,8 +940,8 @@ private fun ModelEditDialog(
         contextWindowOverride = contextWindowOverrideTextState.text.toString().trim()
             .takeIf(String::isNotEmpty)
             ?.toInt(),
-        reasoningOverride = reasoningEnabled.takeIf { reasoningOverrideActive },
-        reasoningCapabilitiesOverride = if (reasoningOverrideActive && reasoningEnabled) {
+        reasoningOverride = reasoningOverride,
+        reasoningCapabilitiesOverride = if (reasoningOverride == true) {
             val canDisable = ReasoningEffort.OFF in availableEfforts && ReasoningEffort.OFF in selectedReasoningEfforts
             (model.effectiveReasoningCapabilities ?: ModelReasoningCapabilities()).copy(
                 supportedEfforts = availableEfforts.filter { effort ->
@@ -974,7 +978,7 @@ private fun ModelEditDialog(
     } else if (reasoningOverrideActive) {
         stringResource(R.string.page_covered_model_automatic_capabilities_3fa7d4)
     } else {
-        stringResource(if (model.reasoning == true) R.string.provider_auto_reasoning_detected
+        stringResource(if (requiresReasoning || model.reasoning == true) R.string.provider_auto_reasoning_detected
             else R.string.provider_auto_reasoning_unknown)
     }
     val effortHelp = stringResource(
@@ -1067,7 +1071,7 @@ private fun ModelEditDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = !isSaving) {
+                        .clickable(enabled = canToggleReasoning) {
                             reasoningOverrideActive = true
                             reasoningEnabled = !reasoningEnabled
                         }
@@ -1089,15 +1093,15 @@ private fun ModelEditDialog(
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Switch(
-                        checked = reasoningEnabled,
+                        checked = effectiveReasoningEnabled,
                         onCheckedChange = { enabled ->
                             reasoningOverrideActive = true
                             reasoningEnabled = enabled
                         },
-                        enabled = !isSaving,
+                        enabled = canToggleReasoning,
                     )
                 }
-                if (reasoningEnabled) {
+                if (effectiveReasoningEnabled) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1110,6 +1114,7 @@ private fun ModelEditDialog(
                                 selected = checked,
                                 onClick = {
                                     reasoningOverrideActive = true
+                                    reasoningEnabled = true
                                     selectedReasoningEfforts = if (checked) {
                                         selectedReasoningEfforts - effort
                                     } else {
