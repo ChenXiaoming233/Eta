@@ -116,11 +116,19 @@ internal object ReasoningCapabilityResolver {
                 maxBudgetTokens = null,
             )
         }
-        capabilities?.let { return it }
+        val automaticChatFallback = if (sourceType == ProviderSourceTypes.BAILIAN &&
+            chatCompletionsRule == ChatCompletionsReasoning.THINKING_TOGGLE && model.reasoningOverride == null
+        ) capabilities(emptyList(), canDisable = true) else null
+        if (capabilities != null) {
+            return if (automaticChatFallback != null && !capabilities.mandatory) {
+                capabilities.copy(canDisable = true)
+            } else capabilities
+        }
         if (model.effectiveReasoning != true) {
             return if (inferExactCatalogModel) catalogCapabilities(sourceType, model.modelId) else null
         }
-        return knownCapabilities(sourceType, model.modelId, chatCompletionsRule)
+        return knownCapabilities(sourceType, model.modelId)
+            ?: automaticChatFallback
             ?: ModelReasoningCapabilities(
                 defaultEnabled = true,
                 mandatory = false,
@@ -131,13 +139,9 @@ internal object ReasoningCapabilityResolver {
     fun knownCapabilities(
         sourceType: String,
         modelId: String,
-        chatCompletionsRule: ChatCompletionsReasoning? = null,
     ): ModelReasoningCapabilities? =
         catalogCapabilities(sourceType, modelId)
             ?: familyCapabilities(sourceType, modelId)
-            ?: if (sourceType == ProviderSourceTypes.BAILIAN && chatCompletionsRule == ChatCompletionsReasoning.THINKING_TOGGLE) {
-                capabilities(emptyList(), canDisable = true)
-            } else null
 
     fun catalogCapabilities(
         sourceType: String,

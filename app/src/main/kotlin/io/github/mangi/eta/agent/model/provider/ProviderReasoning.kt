@@ -21,6 +21,9 @@ internal object ProviderReasoning {
         if (config.reasoningCapabilities == null && !isLegacyReasoningModel(sourceType, config.model)) return
 
         val effort = validatedEffort(config)
+        if (sourceType == ProviderSourceTypes.STEPFUN && config.reasoningCapabilities == null &&
+            effort == ReasoningEffort.OFF
+        ) return
         val rule = ReasoningCapabilityResolver.chatCompletionsRule(sourceType, config.model, config.reasoningCapabilities)
         if (rule != null) {
             require(rule.accepts(effort)) { "${config.model} 不支持 ${effort.displayName} thinking effort" }

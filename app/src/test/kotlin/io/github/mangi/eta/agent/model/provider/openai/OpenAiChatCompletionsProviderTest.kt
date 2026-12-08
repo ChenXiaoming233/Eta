@@ -825,7 +825,42 @@ class OpenAiChatCompletionsProviderTest {
                 assertEquals(modelId, efforts, config.reasoningCapabilities?.selectableEfforts)
                 val effort = if (ReasoningEffort.MEDIUM in efforts) ReasoningEffort.MEDIUM else ReasoningEffort.LOW
                 assertEquals(modelId, effort.wireValue, buildReasoningRequest(config, effort).getString("reasoning_effort"))
+                assertThrows(IllegalArgumentException::class.java) {
+                    buildReasoningRequest(config, ReasoningEffort.OFF)
+                }
             }
+        }
+    }
+
+    @Test
+    fun stepFunCatalogModelWithoutReasoningOmitsReasoningFields() {
+        val catalog = """{"data":[{"id":"step-5-preview","reasoning":false}]}"""
+        withImportedChatModels(ProviderSourceTypes.STEPFUN, catalog) { provider, imported ->
+            val config = RuntimeConfigRepository.buildRuntimeConfig(provider, imported.getValue("step-5-preview"))
+            assertEquals(null, config.reasoningCapabilities)
+            assertEquals(ReasoningEffort.OFF, config.reasoningEffort)
+
+            val body = buildReasoningRequest(config, config.reasoningEffort)
+            assertEquals(false, body.has("reasoning_effort"))
+            assertEquals(false, body.has("enable_thinking"))
+            assertEquals(false, body.has("thinking"))
+        }
+    }
+
+    @Test
+    fun bailianKimiToggleDoesNotReplaceTheCatalogEfforts() {
+        val catalog = """{"data":[{"id":"kimi-k2.5","reasoning_levels":["low","high"]}]}"""
+        withImportedChatModels(ProviderSourceTypes.BAILIAN, catalog) { provider, imported ->
+            val model = imported.getValue("kimi-k2.5")
+            val namedEfforts = listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH)
+            assertEquals(namedEfforts, model.reasoningCapabilities?.supportedEfforts)
+            val chat = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
+            assertEquals(listOf(ReasoningEffort.OFF, ReasoningEffort.DEFAULT), chat.reasoningCapabilities?.selectableEfforts)
+            assertEquals("disabled", buildReasoningRequest(chat, ReasoningEffort.OFF).getJSONObject("thinking").getString("type"))
+
+            val responses = provider.copy(endpointMode = OpenAiEndpointMode.RESPONSES)
+            val visible = RuntimeConfigRepository.reasoningCapabilities(responses, model)?.selectableEfforts
+            assertEquals(listOf(ReasoningEffort.DEFAULT) + namedEfforts, visible)
         }
     }
 
