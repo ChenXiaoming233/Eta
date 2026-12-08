@@ -1530,4 +1530,10 @@
   <string name="scheduled_notification_gui_ready_title">定时任务就绪：%1$s</string>
   <string name="scheduled_action_run_now">立即试跑</string>
   <string name="scheduled_action_stop">停止运行</string>
+    <string name="responses_off_setting">此模型在 Responses 上关闭思考的方式</string>
+    <string name="responses_off_unknown_option">未确认</string>
+    <string name="responses_off_unsupported_option">无法关闭</string>
+    <string name="responses_off_unverified">未确认网关是否支持关闭思考。</string>
+    <string name="responses_off_unsupported">网关无法关闭思考。切换到 Default 后可发送。</string>
+    <string name="responses_off_rejected">网关拒绝关闭推理。切换到 Default 后可编辑失败消息并重发。</string>
 </resources>

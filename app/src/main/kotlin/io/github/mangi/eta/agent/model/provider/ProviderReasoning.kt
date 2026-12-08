@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.model.provider
 
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.ResponsesOffMode
 import io.github.mangi.eta.data.model.isReasoningBudgetParameter
 import io.github.mangi.eta.data.provider.ChatCompletionsReasoning
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
@@ -66,19 +67,31 @@ internal object ProviderReasoning {
         request: JSONObject,
         config: AgentModelClient.ModelConfig,
     ) {
-        if (config.reasoningCapabilities == null) return
-        val effort = validatedEffort(config)
-        request.put(
-            "reasoning",
-            JSONObject().apply {
-                if (effort == ReasoningEffort.OFF) {
-                    put("effort", "none")
-                } else {
-                    put("summary", "auto")
-                    if (effort != ReasoningEffort.DEFAULT) put("effort", effort.wireValue)
-                }
-            },
-        )
+        val capabilities = config.reasoningCapabilities ?: return
+        val mode = capabilities.responsesOffMode
+        val effort = config.effectiveReasoningEffort
+        if (effort == ReasoningEffort.OFF) {
+            if (mode == ResponsesOffMode.UNKNOWN || mode == ResponsesOffMode.UNSUPPORTED) {
+                throw AgentModelFailure.responsesOffRejected()
+            }
+            if (mode != ResponsesOffMode.LEGACY_NONE) validatedEffort(config)
+            if (mode != null) {
+                request.remove("enable_thinking")
+                request.remove("reasoning_effort")
+            }
+            if (mode == ResponsesOffMode.ENABLE_THINKING) {
+                request.remove("reasoning")
+                request.put("enable_thinking", false)
+            } else {
+                request.put("reasoning", JSONObject().put("effort", "none"))
+            }
+            return
+        }
+        validatedEffort(config)
+        request.put("reasoning", JSONObject().apply {
+            put("summary", "auto")
+            if (effort != ReasoningEffort.DEFAULT) put("effort", effort.wireValue)
+        })
     }
 
     fun applyAnthropicRequest(

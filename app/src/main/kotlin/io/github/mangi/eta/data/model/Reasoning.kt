@@ -75,6 +75,15 @@ internal fun isReasoningBudgetParameter(name: String): Boolean =
     name == "thinking_budget" || name == "reasoning_budget"
 
 @Serializable
+enum class ResponsesOffMode {
+    UNKNOWN,
+    EFFORT_NONE,
+    ENABLE_THINKING,
+    UNSUPPORTED,
+    LEGACY_NONE,
+}
+
+@Serializable
 data class ModelReasoningCapabilities(
     val supportedEfforts: List<ReasoningEffort> = emptyList(),
     val defaultEffort: ReasoningEffort? = null,
@@ -87,6 +96,8 @@ data class ModelReasoningCapabilities(
     val supportsEnableThinking: Boolean = false,
     val budgetParameter: String? = null,
     val supportsNamedEffort: Boolean? = null,
+    val responsesOffMode: ResponsesOffMode? = null,
+    val responsesOffConnection: List<String>? = null,
 ) {
     val selectableEfforts: List<ReasoningEffort>
         get() = buildList {
@@ -111,4 +122,17 @@ data class ModelReasoningCapabilities(
             .maxByOrNull(ReasoningEffort::rank)
             ?: ReasoningEffort.DEFAULT
     }
+
+    internal fun forSavedResponsesOff(): ModelReasoningCapabilities =
+        if (responsesOffMode == ResponsesOffMode.UNKNOWN) {
+            copy(responsesOffMode = ResponsesOffMode.LEGACY_NONE)
+        } else this
+
+    internal fun normalizeConversationEffort(requested: ReasoningEffort): ReasoningEffort =
+        if (requested == ReasoningEffort.OFF &&
+            (responsesOffMode == ResponsesOffMode.LEGACY_NONE || responsesOffMode == ResponsesOffMode.UNSUPPORTED)
+        ) requested else normalize(requested)
 }
+
+internal fun responsesOffConnection(providerId: String, baseUrl: String, authMode: String, modelId: String): List<String> =
+    listOf(providerId, baseUrl.trim().trimEnd('/'), authMode, modelId.trim())

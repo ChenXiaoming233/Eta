@@ -6,6 +6,7 @@ import io.github.mangi.eta.data.model.CustomBody
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.ResponsesOffMode
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.util.concurrent.CountDownLatch
@@ -26,11 +27,35 @@ import io.github.mangi.eta.agent.model.catalog.AgentWebToolCatalog
 import io.github.mangi.eta.agent.model.format.CitationFormatter
 import io.github.mangi.eta.agent.model.format.CitationSource
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
 
 class OpenAiResponsesProviderTest {
+    @Test
+    fun explicitRejectionOfTheOffFieldIsDistinguishedFromOtherStreamErrors() {
+        val config = config("https://example.invalid").copy(
+            reasoningEffort = ReasoningEffort.OFF,
+            reasoningCapabilities = ModelReasoningCapabilities(
+                responsesOffMode = ResponsesOffMode.LEGACY_NONE,
+            ),
+        )
+        for ((field, expectedCode) in listOf(
+            "reasoning.effort" to AgentModelFailure.RESPONSES_OFF_REJECTED,
+            "input" to "PROVIDER_STREAM_ERROR",
+        )) {
+            val body = event("error", JSONObject().put("code", "unsupported_parameter").put("param", field))
+            val error = runCatching {
+                OpenAiResponsesProvider.readStreamingResponse(
+                    body.byteInputStream(), AgentRunController(), onEvent = {}, config = config,
+                )
+            }.exceptionOrNull() as AgentModelFailure
+            assertEquals(expectedCode, error.code)
+            assertFalse(error.retryable)
+        }
+    }
+
     @Test
     fun hostedSearchDeclarationExcludesSameNamedFunctionAndPreservesOtherTools() {
         val functions = JSONArray().also { AgentWebToolCatalog.appendTo(it) }

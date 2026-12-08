@@ -77,6 +77,8 @@ import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.ResponsesOffMode
+import io.github.mangi.eta.data.model.responsesOffConnection
 import io.github.mangi.eta.data.provider.GeminiModelCapabilities
 import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
 import io.github.mangi.eta.data.repository.ModelRepository
@@ -870,6 +872,7 @@ private fun ModelEditDialog(
     val nativeGemini = provider is GeminiProviderSetting
     val vertexGemini = (provider as? GeminiProviderSetting)?.isVertexAi == true
     val initialCapabilities = RuntimeConfigRepository.reasoningCapabilities(provider, model)
+    val customResponses = RuntimeConfigRepository.isCustomResponses(provider)
     val displayNameState = remember(model.id, isNew) { TextFieldState(model.displayName) }
     val modelIdState = remember(model.id, isNew) { TextFieldState(model.modelId) }
     val chatCompletionsRule = ReasoningCapabilityResolver.chatCompletionsRule(provider, modelIdState.text.toString())
@@ -885,11 +888,8 @@ private fun ModelEditDialog(
         // 早先拉取、未写入窗口的模型也带着远端标注，打开编辑时直接预填。
         TextFieldState((model.contextWindowOverride ?: model.contextWindow)?.toString().orEmpty())
     }
-    var reasoningOverrideActive by remember(model.id, isNew) {
-        mutableStateOf(
-            model.reasoningOverride != null || model.reasoningCapabilitiesOverride != null
-        )
-    }
+    var reasoningOverrideActive by remember(model.id, isNew) { mutableStateOf(model.reasoningOverride != null) }
+    var reasoningOverrideEdited by remember(model.id, isNew) { mutableStateOf(false) }
     var reasoningEnabled by remember(model.id, isNew) {
         mutableStateOf(
             if (nativeGemini) model.reasoningOverride ?: initialCapabilities?.supportedEfforts.orEmpty().isNotEmpty()
@@ -904,12 +904,19 @@ private fun ModelEditDialog(
                 .orEmpty() + ReasoningEffort.DEFAULT
         )
     }
+    val responsesConnection = responsesOffConnection(provider.id, provider.baseUrl, provider.authMode, modelIdState.text.toString())
+    var responsesOffMode by remember(model.id, isNew, responsesConnection) {
+        val override = model.reasoningCapabilitiesOverride?.takeIf { it.responsesOffConnection == responsesConnection }
+        mutableStateOf(override?.responsesOffMode ?: ResponsesOffMode.UNKNOWN)
+    }
     val effectiveReasoningEnabled = requiresReasoning || reasoningEnabled
     val reasoningOverride = reasoningEnabled.takeIf { reasoningOverrideActive && (it || !requiresReasoning) }
     val contextError = contextWindowInputError(contextWindowOverrideTextState.text.toString())
 
     fun resetAutomaticReasoning() {
+        reasoningOverrideEdited = true
         reasoningOverrideActive = false
+        responsesOffMode = ResponsesOffMode.UNKNOWN
         val automaticModel = model.copy(
             modelId = modelIdState.text.toString(),
             reasoningOverride = null,
@@ -924,14 +931,17 @@ private fun ModelEditDialog(
             .orEmpty() + ReasoningEffort.DEFAULT
     }
 
-    fun updated(): Model = model.copy(
-        displayName = displayNameState.text.toString().trim(),
-        modelId = modelIdState.text.toString().trim(),
-        contextWindowOverride = contextWindowOverrideTextState.text.toString().trim()
-            .takeIf(String::isNotEmpty)
-            ?.toInt(),
-        reasoningOverride = reasoningOverride,
-        reasoningCapabilitiesOverride = if (reasoningOverride == true) {
+    fun updated(): Model {
+        val updatedModelId = modelIdState.text.toString().trim()
+        val preserveEffortOverride = !reasoningOverrideEdited && updatedModelId == model.modelId
+        val savedResponsesMode = model.reasoningCapabilitiesOverride?.responsesOffMode
+        val offMode = if (customResponses) responsesOffMode.takeUnless { it == ResponsesOffMode.UNKNOWN }
+            else savedResponsesMode
+        val offConnection = if (customResponses) responsesConnection.takeIf { offMode != null }
+            else model.reasoningCapabilitiesOverride?.responsesOffConnection
+        val effortOverride = if (preserveEffortOverride) {
+            model.reasoningCapabilitiesOverride
+        } else if (reasoningOverride == true) {
             val canDisable = ReasoningEffort.OFF in availableEfforts && ReasoningEffort.OFF in selectedReasoningEfforts
             (model.effectiveReasoningCapabilities ?: ModelReasoningCapabilities()).copy(
                 supportedEfforts = availableEfforts.filter { effort ->
@@ -944,10 +954,21 @@ private fun ModelEditDialog(
                 mandatory = !canDisable,
                 canDisable = canDisable,
             )
-        } else {
-            null
-        },
-    )
+        } else null
+        val storedOverride = effortOverride ?: offMode?.let { ModelReasoningCapabilities() }
+        return model.copy(
+            displayName = displayNameState.text.toString().trim(),
+            modelId = updatedModelId,
+            contextWindowOverride = contextWindowOverrideTextState.text.toString().trim()
+                .takeIf(String::isNotEmpty)
+                ?.toInt(),
+            reasoningOverride = if (preserveEffortOverride) model.reasoningOverride else reasoningOverride,
+            reasoningCapabilitiesOverride = storedOverride?.copy(
+                responsesOffMode = offMode,
+                responsesOffConnection = offConnection,
+            ),
+        )
+    }
 
     val dialogTitle = stringResource(if (isNew) R.string.page_add_model_532a64 else R.string.page_edit_model_29e31e)
     val confirmText = stringResource(if (isSaving) R.string.page_saving_d70d42 else R.string.page_save_fadf24)
@@ -1062,6 +1083,7 @@ private fun ModelEditDialog(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(enabled = canToggleReasoning) {
+                            reasoningOverrideEdited = true
                             reasoningOverrideActive = true
                             reasoningEnabled = !reasoningEnabled
                         }
@@ -1085,6 +1107,7 @@ private fun ModelEditDialog(
                     Switch(
                         checked = effectiveReasoningEnabled,
                         onCheckedChange = { enabled ->
+                            reasoningOverrideEdited = true
                             reasoningOverrideActive = true
                             reasoningEnabled = enabled
                         },
@@ -1097,12 +1120,13 @@ private fun ModelEditDialog(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(top = 10.dp),
                     ) {
-                        availableEfforts.forEach { effort ->
+                        availableEfforts.filter { !customResponses || it != ReasoningEffort.OFF }.forEach { effort ->
                             val checked = effort in selectedReasoningEfforts
                             ChoiceChip(
                                 text = effort.displayName,
                                 selected = checked,
                                 onClick = {
+                                    reasoningOverrideEdited = true
                                     reasoningOverrideActive = true
                                     reasoningEnabled = true
                                     selectedReasoningEfforts = if (checked) {
@@ -1113,6 +1137,29 @@ private fun ModelEditDialog(
                                 },
                                 enabled = !isSaving,
                             )
+                        }
+                    }
+                }
+                if (customResponses && effectiveReasoningEnabled) {
+                    Text(
+                        text = stringResource(R.string.responses_off_setting),
+                        style = MiuixTheme.textStyles.footnote2,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(top = 6.dp),
+                    ) {
+                        listOf(
+                            ResponsesOffMode.UNKNOWN to stringResource(R.string.responses_off_unknown_option),
+                            ResponsesOffMode.EFFORT_NONE to "reasoning.effort=none",
+                            ResponsesOffMode.ENABLE_THINKING to "enable_thinking=false",
+                            ResponsesOffMode.UNSUPPORTED to stringResource(R.string.responses_off_unsupported_option),
+                        ).forEach { (mode, label) ->
+                            ChoiceChip(text = label, selected = responsesOffMode == mode, onClick = {
+                                responsesOffMode = mode
+                            }, enabled = !isSaving)
                         }
                     }
                 }

@@ -135,6 +135,8 @@ Chat Completions 与 Responses 共用的通用 OpenAI 兼容目录依次采用�
 
 自定义 Chat Completions 网关在 `supported_parameters` 声明 `enable_thinking` 时，Off 发送 `"enable_thinking": false` 并移除 `reasoning_effort`。其余允许关闭的模型在 Off 时发送 `"reasoning_effort": "none"`，包括允许 Off 的纯预算模型和同时支持预算及具名档位的模型。对于声明 `enable_thinking` 的网关，显式档位仅在原自定义请求体含 `"enable_thinking": false` 或当前模型能力的 `default_enabled` 为 `false` 时补发 `"enable_thinking": true`。自定义 Chat Completions 网关中无内置规则的纯预算模型需要目录声明思考开关或支持 `off` / `none` 才自动开放 Off。所有 OpenAI 兼容 Chat Completions 请求在显式档位或 Off 时都会清理自定义请求体中冲突的顶层布尔 `enable_thinking` 开关。
 
+自定义 Responses 连接通过模型设置确认关闭方式。共用 `/models` 的声明会保留，关闭方式未确认时，新会话不提供 Off。同一连接和模型上已保存 Off 的会话会提示支持情况未确认，并继续发送 `reasoning.effort="none"`。已确认的 Off 请求在合并高级请求体后写入 `reasoning.effort="none"` 或 `enable_thinking=false`，同时移除另一种写法和顶层 `reasoning_effort`。已确认无法关闭时保留草稿并提示切换到 Default。网关明确拒绝本轮发送的关闭参数时，失败消息及其附件留在会话中，用户切换到 Default 后可编辑原消息重发。
+
 SiliconFlow 的 `Pro/deepseek-ai/DeepSeek-V4`、`deepseek-ai/DeepSeek-V4-Flash` 和 `Pro/zai-org/GLM-5.2` 使用 High、Max。目录缺少档位时补齐这两档，已有档位按服务端的有效档位归并。显式选择 High 或 Max 时发送 `enable_thinking=true` 和对应的 `reasoning_effort`。模型允许关闭时，Off 发送 `enable_thinking=false`。其他 SiliconFlow 预算模型继续使用 `thinking_budget`。[SiliconFlow Chat Completions 文档](https://docs.siliconflow.cn/cn/api-reference/chat-completions/chat-completions)
 
 Responses 支持 `reasoning_summary_text.delta` 和 `reasoning_text.delta`；终态读取 reasoning item 的 `summary[]` 与 `content[].reasoning_text`，并兼容旧接口的单字段 `reasoning_text`。标准内容与旧字段同时存在时不重复追加，终态仍按 item 和内容块身份校准流式结果。仅凭 Responses 端点类型推断能力时，Eta 只对精确命中官方目录且未被远端显式标记为 `reasoning:false` 的模型补齐推理能力；已识别 Provider 的通用目录仍按上一段采用模型家族规则。Eta 不会因 Endpoint 类型而假定所有模型支持推理。

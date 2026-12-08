@@ -1549,4 +1549,10 @@
   <string name="scheduled_notification_gui_ready_title">Ready to run: %1$s</string>
   <string name="scheduled_action_run_now">Run now</string>
   <string name="scheduled_action_stop">Stop</string>
+    <string name="responses_off_setting">How this model turns off reasoning on Responses</string>
+    <string name="responses_off_unknown_option">Unverified</string>
+    <string name="responses_off_unsupported_option">Cannot turn off</string>
+    <string name="responses_off_unverified">The gateway’s support for turning off reasoning is unverified.</string>
+    <string name="responses_off_unsupported">The gateway cannot turn off reasoning. Switch to Default to send.</string>
+    <string name="responses_off_rejected">The gateway rejected the request to turn off reasoning. Switch to Default and edit the failed message to retry.</string>
 </resources>

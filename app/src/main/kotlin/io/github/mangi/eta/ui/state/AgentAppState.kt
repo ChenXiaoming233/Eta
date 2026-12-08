@@ -44,6 +44,7 @@ import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.ResponsesOffMode
 import io.github.mangi.eta.data.model.enabledModel
 import io.github.mangi.eta.data.repository.backup.EtaBackupRepository
 import io.github.mangi.eta.data.repository.backup.EtaBackupSummary
@@ -404,11 +405,32 @@ internal class AgentAppState(
     }
 
     private fun AgentChatHomeUiState.withCurrentReasoningCapabilities(): AgentChatHomeUiState {
-        val normalized = currentReasoningCapabilities?.normalize(reasoningEffort) ?: ReasoningEffort.OFF
+        val capabilities = currentReasoningCapabilities
+        val connection = capabilities?.responsesOffConnection?.takeIf { providers.enabledModel(modelId) != null }
+        val sameConnection = connection != null &&
+            (responsesOffConnection == null || responsesOffConnection == connection)
+        val savedOff = selectedConversationId != null && sameConnection && reasoningEffort == ReasoningEffort.OFF
+        val conversationCapabilities = if (savedOff) capabilities.forSavedResponsesOff() else capabilities
+        val mode = conversationCapabilities?.responsesOffMode
+        val rejectedMode = rejectedResponsesOffMode?.takeIf {
+            sameConnection && (it == mode || it == ResponsesOffMode.LEGACY_NONE && mode == ResponsesOffMode.UNKNOWN)
+        }
+        val normalized = conversationCapabilities?.normalizeConversationEffort(reasoningEffort) ?: ReasoningEffort.OFF
         return copy(
             thinkingEnabled = normalized.enablesReasoning,
             reasoningEffort = normalized,
-            availableReasoningEfforts = currentReasoningCapabilities?.selectableEfforts.orEmpty(),
+            availableReasoningEfforts = capabilities?.selectableEfforts.orEmpty().let { options ->
+                if (rejectedMode != null) options - ReasoningEffort.OFF else options
+            },
+            responsesOffConnection = connection,
+            rejectedResponsesOffMode = rejectedMode,
+            responsesOffNotice = when {
+                normalized != ReasoningEffort.OFF -> null
+                rejectedMode != null -> R.string.responses_off_rejected
+                mode == ResponsesOffMode.UNSUPPORTED -> R.string.responses_off_unsupported
+                mode == ResponsesOffMode.LEGACY_NONE -> R.string.responses_off_unverified
+                else -> null
+            },
         )
     }
 
@@ -1035,6 +1057,7 @@ internal class AgentAppState(
 
     fun updateReasoningEffort(effort: ReasoningEffort) {
         if (!homeState.isConversationLoaded) return
+        if (effort == ReasoningEffort.OFF && homeState.rejectedResponsesOffMode != null) return
         val normalized = currentReasoningCapabilities?.normalize(effort) ?: ReasoningEffort.OFF
         if (isUnboundBlankDraft()) {
             currentDraftReasoningCustomized = true
@@ -1043,6 +1066,7 @@ internal class AgentAppState(
             homeState.copy(
                 thinkingEnabled = normalized.enablesReasoning,
                 reasoningEffort = normalized,
+                responsesOffNotice = null,
             )
         )
         if (selectedConversationId != null) persistConversations()
@@ -1058,7 +1082,12 @@ internal class AgentAppState(
         ) {
             return
         }
-        updateCurrentConversation(homeState.copy(modelId = modelId))
+        val nextEffort = providers.enabledModel(modelId)?.let { (provider, model) ->
+            RuntimeConfigRepository.reasoningCapabilities(provider, model)?.normalize(homeState.reasoningEffort)
+        } ?: ReasoningEffort.OFF
+        updateCurrentConversation(homeState.copy(modelId = modelId, reasoningEffort = nextEffort,
+            thinkingEnabled = nextEffort.enablesReasoning, responsesOffConnection = null,
+            rejectedResponsesOffMode = null, responsesOffNotice = null))
         refreshConversationModel()
         if (selectedConversationId != null) persistConversations()
         modelPickerState = modelPickerState.copy(isChanging = true)
@@ -1628,6 +1657,7 @@ internal class AgentAppState(
         if (prompt.isBlank() && pendingImages.isEmpty() && pendingFileReferences.isEmpty()) {
             return
         }
+        if (homeState.isResponsesOffBlocked()) return
         if (!homeState.isStreaming) {
             homeState.messageEdit?.takeIf { it.preserveFollowingMessages }?.let { edit ->
                 val updated = RoleplayConversationReducer.edit(homeState, edit.targetMessageId, prompt) ?: return
@@ -1714,6 +1744,9 @@ internal class AgentAppState(
         )
     }
 
+    private fun AgentChatHomeUiState.isResponsesOffBlocked(): Boolean = reasoningEffort == ReasoningEffort.OFF &&
+        (responsesOffNotice == R.string.responses_off_unsupported || rejectedResponsesOffMode != null)
+
     private fun steerToActiveRun(
         conversationId: String?,
         item: QueuedMessageUi,
@@ -1771,6 +1804,11 @@ internal class AgentAppState(
         if (targetConversationId in pendingConversationDeletes) return
         val state = conversationsById[targetConversationId] ?: return
         if (state.isStreaming || state.isCompacting) return
+        if (state.isResponsesOffBlocked()) {
+            updateConversation(targetConversationId, state.copy(queuedMessages = listOf(item) + state.queuedMessages),
+                updateTimestamp = false)
+            return
+        }
         val fileReferences = item.pendingFileReferences.map { it.reference }
         if (
             !AgentFileReferencePolicy.canSend(
@@ -2099,9 +2137,8 @@ internal class AgentAppState(
         if (conversationId in pendingConversationDeletes || !runStore.register(runId, conversationId)) return
         // 发送即绑定：会话记住本轮实际使用的模型，回落到默认模型时也随之更新。
         val runModelId = state.effectiveModelId
-        val runReasoningEffort = providers.enabledModel(runModelId)?.let { (provider, model) ->
-            RuntimeConfigRepository.reasoningCapabilities(provider, model)?.normalize(reasoningEffort)
-        } ?: ReasoningEffort.OFF
+        val savedOff = reasoningEffort == ReasoningEffort.OFF && state.modelId != null &&
+            state.modelId == runModelId && state.responsesOffNotice == R.string.responses_off_unverified
 
         updateConversation(
             conversationId,
@@ -2163,7 +2200,12 @@ internal class AgentAppState(
                     return@launch
                 }
             }
-            val config = RuntimeConfigRepository.runtimeConfigFor(runModelId)?.copy(
+            val baseConfig = RuntimeConfigRepository.runtimeConfigFor(runModelId)
+            val capabilities = baseConfig?.reasoningCapabilities?.let {
+                if (savedOff && state.responsesOffConnection == it.responsesOffConnection) it.forSavedResponsesOff() else it
+            }
+            val runReasoningEffort = capabilities?.normalizeConversationEffort(reasoningEffort) ?: ReasoningEffort.OFF
+            val config = baseConfig?.copy(
                 terminalTools = agentBooleanForUi(Prefs.Keys.AGENT_TERMINAL_TOOLS),
                 browserTools = agentBooleanForUi(Prefs.Keys.AGENT_BROWSER_TOOLS),
                 deviceDirectTools = agentBooleanForUi(Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS),
@@ -2174,6 +2216,7 @@ internal class AgentAppState(
                 subagentTools = agentBooleanForUi(Prefs.Keys.AGENT_SUBAGENT_ENABLED),
                 thinkingEnabled = runReasoningEffort.enablesReasoning,
                 reasoningEffort = runReasoningEffort,
+                reasoningCapabilities = capabilities,
             )
             if (config == null) {
                 withContext(Dispatchers.Main) {
@@ -2405,6 +2448,16 @@ internal class AgentAppState(
         val completedConversationId = conversationIdForRun(runId) ?: return
         if (!runStore.beginSettlement(runId)) return
         val explicitlyStoppedByUser = runStore.wasStoppedByUser(runId)
+        val rejectedMode = ResponsesOffMode.entries.firstOrNull { it.name == result.rejectedResponsesOffMode }
+        if (rejectedMode != null) {
+            conversationsById[completedConversationId]?.takeIf { it.reasoningEffort == ReasoningEffort.OFF }?.let { state ->
+                updateConversation(completedConversationId, state.copy(
+                    rejectedResponsesOffMode = rejectedMode,
+                    responsesOffNotice = R.string.responses_off_rejected,
+                    availableReasoningEfforts = state.availableReasoningEfforts - ReasoningEffort.OFF,
+                ), updateTimestamp = false)
+            }
+        }
         val rewriting = result.operation == AgentRuntimeWire.OP_REWRITE_REPLY || isReplyRewrite(runId)
         if (rewriting) {
             val conversationId = conversationIdForRun(runId)
@@ -2471,7 +2524,7 @@ internal class AgentAppState(
         runMessageProjector.clearRun(runId)
         refreshConversationSummaries()
         persistRunResult(runId, completedConversationId, result, acknowledgeRuntimeResult,
-            explicitlyStoppedByUser, resumeQueue = true)
+            explicitlyStoppedByUser, resumeQueue = rejectedMode == null)
     }
 
     private fun isStoppedResultError(error: String?): Boolean {

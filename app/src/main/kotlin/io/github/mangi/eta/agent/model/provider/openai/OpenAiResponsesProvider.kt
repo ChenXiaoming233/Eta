@@ -5,6 +5,8 @@ import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
+import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.ResponsesOffMode
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -62,12 +64,19 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
         ) { response ->
             onEvent(ProviderEvent.ResponseHeaders(response.code))
             if (!response.isSuccessful) {
-                throw AgentModelFailure.http(response.code, response.peekBody(16_384).string())
+                val body = response.peekBody(16_384).string()
+                if ((response.code == 400 || response.code == 422) &&
+                    rejectsOffParameter(config, runCatching { JSONObject(body).optJSONObject("error") }.getOrNull())
+                ) {
+                    throw AgentModelFailure.responsesOffRejected()
+                }
+                throw AgentModelFailure.http(response.code, body)
             }
             val assistant = readStreamingResponse(
                 stream = response.body.byteStream(),
                 runController = runController,
                 onEvent = onEvent,
+                config = config,
             )
             onEvent(ProviderEvent.Completed(assistant.optString("finish_reason").ifBlank { null }))
             ProviderResponse(assistant)
@@ -112,6 +121,7 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
         stream: java.io.InputStream?,
         runController: AgentRunController,
         onEvent: (ProviderEvent) -> Unit,
+        config: AgentModelClient.ModelConfig? = null,
     ): JSONObject {
         if (stream == null) error(AppStrings.get(R.string.provider_err_no_response_stream, "模型接口未返回响应流"))
         val streamedText = StringBuilder()
@@ -227,6 +237,9 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
             if (payload == "[DONE]") return@readProviderSse true
             sawEvent = true
             val event = JSONObject(payload)
+            if (config != null && rejectsOffParameter(config, event.optJSONObject("error") ?: event)) {
+                throw AgentModelFailure.responsesOffRejected()
+            }
             throwEventError(event)
             when (val type = event.optString("type").ifBlank { eventName }) {
                 "response.output_text.delta" -> {
@@ -383,7 +396,7 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
         val finalResponse = terminal ?: throw AgentModelFailure.incompleteStream(
             AppStrings.get(R.string.provider_err_responses_no_terminal, "模型接口 Responses SSE 流缺少合法终止事件"),
         )
-        if (terminalType == "response.failed") throwResponseFailure(finalResponse)
+        if (terminalType == "response.failed") throwResponseFailure(finalResponse, config)
 
         val terminalOutput = finalResponse.optJSONArray("output")
         val hasTerminalOutput = terminalOutput != null && terminalOutput.length() > 0
@@ -668,13 +681,26 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
         )
     }
 
-    private fun throwResponseFailure(response: JSONObject): Nothing {
+    private fun throwResponseFailure(response: JSONObject, config: AgentModelClient.ModelConfig?): Nothing {
         val error = response.optJSONObject("error")
+        if (config != null && rejectsOffParameter(config, error)) throw AgentModelFailure.responsesOffRejected()
         val message = error?.optString("message").orEmpty()
             .ifBlank { AppStrings.get(R.string.provider_err_no_error_message, "未提供错误信息") }
         throw AgentModelFailure.stream(
             error ?: JSONObject(),
             AppStrings.get(R.string.provider_err_responses_failed, "模型接口 Responses 请求失败：%1\$s", message.compactError()),
+        )
+    }
+
+    internal fun rejectsOffParameter(config: AgentModelClient.ModelConfig, error: JSONObject?): Boolean {
+        if (error == null || config.effectiveReasoningEffort != ReasoningEffort.OFF) return false
+        val field = when (config.reasoningCapabilities?.responsesOffMode) {
+            ResponsesOffMode.LEGACY_NONE, ResponsesOffMode.EFFORT_NONE -> "reasoning.effort"
+            ResponsesOffMode.ENABLE_THINKING -> "enable_thinking"
+            else -> return false
+        }
+        return error.optString("param") == field && error.optString("code") in setOf(
+            "unsupported_parameter", "unknown_parameter", "unsupported_value", "invalid_value",
         )
     }
 

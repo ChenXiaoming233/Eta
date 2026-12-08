@@ -1427,4 +1427,10 @@
   <string name="scheduled_notification_gui_ready_title">排程任務就緒：%1$s</string>
   <string name="scheduled_action_run_now">立即試跑</string>
   <string name="scheduled_action_stop">停止執行</string>
+    <string name="responses_off_setting">此模型在 Responses 上關閉思考的方式</string>
+    <string name="responses_off_unknown_option">未確認</string>
+    <string name="responses_off_unsupported_option">無法關閉</string>
+    <string name="responses_off_unverified">未確認閘道是否支援關閉思考。</string>
+    <string name="responses_off_unsupported">閘道無法關閉思考。切換到 Default 後可傳送。</string>
+    <string name="responses_off_rejected">閘道拒絕關閉推理。切換到 Default 後可編輯失敗訊息並重新傳送。</string>
 </resources>

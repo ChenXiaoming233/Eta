@@ -499,6 +499,7 @@ internal class AgentRuntimeRunExecutor(
             ConversationMemoryPins.forget(memoryConversationId)
             cancelled = runController.isCancelled || throwable is AgentRunCancelledException
             val modelFailure = throwable as? AgentModelExecutionException
+            val requestFailure = (modelFailure?.cause ?: throwable) as? AgentModelFailure
             val message = if (cancelled) {
                 AppStrings.get(R.string.runtime_err_stopped, "已停止")
             } else {
@@ -507,7 +508,6 @@ internal class AgentRuntimeRunExecutor(
             if (cancelled) {
                 AndroidAgentLogger.info("Agent runtime stopped")
             } else {
-                val requestFailure = modelFailure?.cause as? AgentModelFailure
                 AndroidAgentLogger.error(
                     "Agent runtime failed: type=${throwable.safeLogType()}, " +
                         "model_code=${requestFailure?.code.orEmpty()}, " +
@@ -535,6 +535,8 @@ internal class AgentRuntimeRunExecutor(
                 ok = false,
                 content = "",
                 error = message,
+                rejectedResponsesOffMode = request.config.reasoningCapabilities?.responsesOffMode?.name
+                    ?.takeIf { !cancelled && requestFailure?.code == AgentModelFailure.RESPONSES_OFF_REJECTED },
                 reasoningContent = modelFailure?.reasoningContent.orEmpty(),
                 transcript = modelFailure?.transcript.orEmpty(),
                 contextSnapshot = modelFailure?.contextSnapshot?.copy(operationId = request.runId) ?: session.contextSnapshot,

@@ -6,6 +6,7 @@ import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
 import io.github.mangi.eta.agent.roleplay.RoleplayMessageState
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.ResponsesOffMode
 import io.github.mangi.eta.ui.components.RoleplayChatUi
 
 @Immutable
@@ -41,6 +42,9 @@ internal data class AgentChatUiState(
     val conversationCharacterId: String? = null,
     val conversationCharacterName: String? = null,
     val conversationCharacterAvatarPath: String? = null,
+    val responsesOffConnection: List<String>? = null,
+    val rejectedResponsesOffMode: ResponsesOffMode? = null,
+    val responsesOffNotice: Int? = null,
 ) {
     val canCompactContext: Boolean get() = !isStreaming && messageEdit == null && history.any {
         !it.contextSummary && (it.role == "assistant" || it.role == "tool")

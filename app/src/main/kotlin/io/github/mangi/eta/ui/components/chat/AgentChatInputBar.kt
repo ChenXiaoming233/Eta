@@ -144,6 +144,7 @@ internal fun AgentChatInputBar(
     isStreaming: Boolean,
     reasoningEffort: ReasoningEffort,
     availableReasoningEfforts: List<ReasoningEffort>,
+    responsesOffNotice: Int? = null,
     pendingImages: List<PendingImageUi>,
     pendingFileReferences: List<PendingFileReferenceUi>,
     queuedMessages: List<QueuedMessageUi> = emptyList(),
@@ -214,9 +215,11 @@ internal fun AgentChatInputBar(
     LaunchedEffect(isEditingMessage, recognitionEnabled) { dictation.cancel() }
     var wasEditingMessage by remember { mutableStateOf(isEditingMessage) }
     var syncedVersion by remember { mutableIntStateOf(inputSyncVersion) }
-    val canSend = textFieldState.text.isNotBlank() ||
+    val offBlocked = responsesOffNotice == R.string.responses_off_unsupported ||
+        responsesOffNotice == R.string.responses_off_rejected
+    val canSend = !offBlocked && (textFieldState.text.isNotBlank() ||
         pendingImages.isNotEmpty() ||
-        pendingFileReferences.isNotEmpty()
+        pendingFileReferences.isNotEmpty())
 
     LaunchedEffect(isEditingMessage, inputSyncVersion) {
         // 编辑态与排队消息撤回由外部业务状态驱动；普通输入只保留在本地，避免每个字符把聊天舞台
@@ -624,6 +627,14 @@ internal fun AgentChatInputBar(
                             }
                         }
                 }
+                responsesOffNotice?.let { notice ->
+                    Text(
+                        text = stringResource(notice),
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                }
             }
         }
     }
@@ -648,9 +659,9 @@ private fun ThinkingEffortChip(
     var chipBottomPx by remember { mutableFloatStateOf(0f) }
     var measuredPopupHeightPx by remember { mutableFloatStateOf(0f) }
     val active = effort != ReasoningEffort.OFF
-    val interactive = enabled && options.size > 1
+    val interactive = enabled && (options.size > 1 || options.singleOrNull()?.let { it != effort } == true)
     val binaryToggleTarget = remember(options, effort) {
-        if (options.size == 2 && ReasoningEffort.OFF in options) {
+        if (options.size == 1 || options.size == 2 && ReasoningEffort.OFF in options) {
             options.firstOrNull { it != effort }
         } else {
             null

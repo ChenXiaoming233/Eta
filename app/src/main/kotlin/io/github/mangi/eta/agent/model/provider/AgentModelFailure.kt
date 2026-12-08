@@ -16,6 +16,14 @@ internal class AgentModelFailure(
     cause: Throwable? = null,
 ) : IllegalStateException(message, cause) {
     companion object {
+        const val RESPONSES_OFF_REJECTED = "RESPONSES_OFF_REJECTED"
+
+        fun responsesOffRejected() = AgentModelFailure(
+            RESPONSES_OFF_REJECTED,
+            false,
+            AppStrings.get(R.string.responses_off_rejected, "网关拒绝关闭推理。切换到 Default 后可重试。"),
+        )
+
         private val transientStatus = setOf(408, 429, 500, 502, 503, 504, 524, 529)
         private val permanentCodes = setOf(
             "insufficient_quota", "quota_exceeded", "billing_error", "usage_limit_reached",

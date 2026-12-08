@@ -1048,7 +1048,7 @@ class OpenAiChatCompletionsProviderTest {
             val customResponses = customChat.copy(endpointMode = OpenAiEndpointMode.RESPONSES)
             val responsesModel = runBlocking { RemoteModelFetcher.fetch(customResponses).getOrThrow().single() }
             val responsesCapabilities = requireNotNull(RuntimeConfigRepository.reasoningCapabilities(customResponses, responsesModel))
-            assertTrue(ReasoningEffort.OFF in responsesCapabilities.selectableEfforts)
+            assertEquals(false, ReasoningEffort.OFF in responsesCapabilities.selectableEfforts)
         }
     }
 

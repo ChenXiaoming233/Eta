@@ -15,6 +15,8 @@ import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.ResponsesOffMode
+import io.github.mangi.eta.data.model.responsesOffConnection
 import io.github.mangi.eta.data.model.SubagentSettings
 import io.github.mangi.eta.data.model.enabledModel
 import io.github.mangi.eta.data.model.openAiEndpointMode
@@ -334,8 +336,7 @@ internal object RuntimeConfigRepository {
             return GeminiModelCapabilities.resolveReasoning(model)
         }
         val sourceType = ProviderSourceRegistry.resolve(provider)
-        val inferOpenAiCatalog = sourceType == io.github.mangi.eta.data.model.ProviderSourceTypes.CUSTOM &&
-            provider.openAiEndpointMode == OpenAiEndpointMode.RESPONSES
+        val inferOpenAiCatalog = isCustomResponses(provider)
         val rule = ReasoningCapabilityResolver.chatCompletionsRule(provider, model.modelId, model.effectiveReasoningCapabilities)
         val capabilities = ReasoningCapabilityResolver.resolve(
             sourceType = if (inferOpenAiCatalog) {
@@ -347,8 +348,31 @@ internal object RuntimeConfigRepository {
             inferExactCatalogModel = inferOpenAiCatalog,
             chatCompletionsRule = rule,
         ) ?: return null
-        return rule?.constrain(capabilities) ?: capabilities
+        if (!inferOpenAiCatalog) return rule?.constrain(capabilities) ?: capabilities
+
+        val connection = responsesOffConnection(provider.id, provider.baseUrl, provider.authMode, model.modelId)
+        val configuredMode = model.reasoningCapabilitiesOverride
+            ?.takeIf { it.responsesOffConnection == connection }
+            ?.responsesOffMode
+        val offMode = when {
+            model.reasoningCapabilities?.mandatory == true -> ResponsesOffMode.UNSUPPORTED
+            configuredMode == ResponsesOffMode.EFFORT_NONE ||
+                configuredMode == ResponsesOffMode.ENABLE_THINKING -> configuredMode
+            configuredMode == ResponsesOffMode.UNSUPPORTED -> configuredMode
+            else -> ResponsesOffMode.UNKNOWN
+        }
+        return capabilities.copy(
+            mandatory = capabilities.mandatory && offMode == ResponsesOffMode.UNSUPPORTED,
+            canDisable = offMode == ResponsesOffMode.EFFORT_NONE || offMode == ResponsesOffMode.ENABLE_THINKING,
+            responsesOffMode = offMode,
+            responsesOffConnection = connection,
+        )
     }
+
+    internal fun isCustomResponses(provider: ProviderSetting): Boolean =
+        (ProviderConnectionProfile.forAuthMode(provider.authMode)?.endpointMode ?: provider.openAiEndpointMode) ==
+            OpenAiEndpointMode.RESPONSES &&
+            ProviderSourceRegistry.resolve(provider) == io.github.mangi.eta.data.model.ProviderSourceTypes.CUSTOM
 
     private fun writeRuntimeConfig(
         prefs: SharedPreferences,

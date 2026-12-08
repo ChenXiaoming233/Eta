@@ -10,17 +10,72 @@ import io.github.mangi.eta.data.db.toModelEntities
 import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.ResponsesOffMode
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.data.provider.BuiltinProviders
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import java.net.InetSocketAddress
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class OpenAiEndpointReasoningTest {
+    @Test
+    fun sharedCatalogThinkingSwitchDoesNotOfferOffOnCustomResponses() {
+        val model = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[{"id":"gateway-model","supported_parameters":["enable_thinking"]}]}""",
+        ) { null }.single()
+        val provider = OpenAiCompatibleProviderSetting(
+            id = "custom-gateway",
+            name = "Custom gateway",
+            baseUrl = "https://example.invalid/v1",
+            endpointMode = OpenAiEndpointMode.RESPONSES,
+        )
+
+        val chat = provider.copy(endpointMode = OpenAiEndpointMode.CHAT_COMPLETIONS)
+        assertEquals(
+            listOf(ReasoningEffort.OFF, ReasoningEffort.DEFAULT),
+            RuntimeConfigRepository.reasoningCapabilities(chat, model)?.selectableEfforts,
+        )
+        assertEquals(
+            listOf(ReasoningEffort.DEFAULT),
+            RuntimeConfigRepository.reasoningCapabilities(provider, model)?.selectableEfforts,
+        )
+        val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
+        val legacy = requireNotNull(config.reasoningCapabilities).forSavedResponsesOff()
+        assertEquals(ReasoningEffort.DEFAULT, legacy.normalize(ReasoningEffort.OFF))
+        assertEquals(ReasoningEffort.OFF, legacy.normalizeConversationEffort(ReasoningEffort.OFF))
+        val legacyRequest = offRequest(config.copy(reasoningCapabilities = legacy))
+        assertEquals("none", legacyRequest.getJSONObject("reasoning").getString("effort"))
+        assertFalse(legacyRequest.has("enable_thinking"))
+
+        for (mode in listOf(ResponsesOffMode.ENABLE_THINKING, ResponsesOffMode.EFFORT_NONE)) {
+            val configuredModel = model.copy(reasoningCapabilitiesOverride = legacy.copy(responsesOffMode = mode))
+            val configured = RuntimeConfigRepository.buildRuntimeConfig(provider, configuredModel)
+            assertEquals(listOf(ReasoningEffort.OFF, ReasoningEffort.DEFAULT), configured.reasoningCapabilities?.selectableEfforts)
+            val request = offRequest(configured)
+            assertFalse(request.has("reasoning_effort"))
+            if (mode == ResponsesOffMode.ENABLE_THINKING) {
+                assertFalse(request.getBoolean("enable_thinking"))
+                assertFalse(request.has("reasoning"))
+            } else {
+                assertEquals("none", request.getJSONObject("reasoning").getString("effort"))
+                assertFalse(request.has("enable_thinking"))
+            }
+        }
+    }
+
+    private fun offRequest(config: AgentModelClient.ModelConfig): JSONObject =
+        OpenAiResponsesProvider.buildRequestJson(
+            config.copy(reasoningEffort = ReasoningEffort.OFF,
+                extraBodyJson = """{"enable_thinking":true,"reasoning":{"effort":"high"},"reasoning_effort":"high"}"""),
+            JSONArray(), JSONArray(),
+        )
+
     @Test
     fun importedEffortsFollowTheCurrentEndpointAfterSavingTheCatalog() = runBlocking {
         val modelId = "deepseek-v4-flash"

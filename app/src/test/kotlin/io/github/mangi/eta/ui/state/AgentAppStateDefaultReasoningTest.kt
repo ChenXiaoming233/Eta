@@ -1,6 +1,7 @@
 package io.github.mangi.eta.ui.state
 
 import android.content.Context
+import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.openai.OpenAiChatCompletionsProvider
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
@@ -10,6 +11,7 @@ import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
+import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.repository.ProviderRepository
@@ -166,6 +168,42 @@ class AgentAppStateDefaultReasoningTest {
         prefs.edit().putBoolean(Prefs.Keys.AGENT_THINKING_ENABLED, true).commit()
         ShadowLooper.idleMainLooper()
         assertEquals(ReasoningEffort.LOW, state.homeState.reasoningEffort)
+    }
+
+    @Test
+    fun savedCustomResponsesOffIsRetainedButCannotBeSelectedAgainWithoutConfirmation() {
+        val model = Model(
+            id = "local-gateway-model", modelId = "gateway-model", displayName = "Gateway model", reasoning = true,
+            reasoningCapabilities = ModelReasoningCapabilities(canDisable = true, supportsEnableThinking = true),
+        )
+        runBlocking {
+            ProviderRepository.addProvider(OpenAiCompatibleProviderSetting(
+                id = "gateway", name = "Gateway", baseUrl = "https://gateway.invalid/v1", models = listOf(model),
+                endpointMode = OpenAiEndpointMode.RESPONSES,
+            ))
+            RuntimeConfigRepository.setSelectedModelId(model.id)
+            AgentConversationStore.save(
+                context = context,
+                selectedConversationId = "saved-off",
+                conversationsById = mapOf("saved-off" to AgentChatHomeUiState(
+                    messages = listOf(UserMessageUi("u1", "hello")), input = "", isStreaming = false,
+                    thinkingEnabled = false, reasoningEffort = ReasoningEffort.OFF, modelId = model.id,
+                )),
+                titles = mapOf("saved-off" to "Saved Off"),
+                updatedAt = mapOf("saved-off" to 1L),
+            )
+        }
+
+        val state = AgentAppState(context, scope)
+        awaitCondition { state.homeState.responsesOffNotice == R.string.responses_off_unverified }
+        assertEquals(ReasoningEffort.OFF, state.homeState.reasoningEffort)
+        assertEquals(listOf(ReasoningEffort.DEFAULT), state.homeState.availableReasoningEfforts)
+
+        state.updateReasoningEffort(ReasoningEffort.DEFAULT)
+        state.updateReasoningEffort(ReasoningEffort.OFF)
+        assertEquals(ReasoningEffort.DEFAULT, state.homeState.reasoningEffort)
+        state.createConversation()
+        assertFalse(ReasoningEffort.OFF in state.homeState.availableReasoningEfforts)
     }
 
     @Test

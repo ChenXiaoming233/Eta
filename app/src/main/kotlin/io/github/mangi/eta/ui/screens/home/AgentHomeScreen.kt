@@ -66,6 +66,7 @@ internal fun AgentHomeScreen(
                     isStreaming = state.isStreaming,
                     reasoningEffort = state.reasoningEffort,
                     availableReasoningEfforts = state.availableReasoningEfforts,
+                    responsesOffNotice = state.responsesOffNotice,
                     pendingImages = state.pendingImages,
                     pendingFileReferences = state.pendingFileReferences,
                     queuedMessages = state.queuedMessages,
