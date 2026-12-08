@@ -697,6 +697,60 @@ class OpenAiChatCompletionsProviderTest {
     }
 
     @Test
+    fun bailianKimiK27CodeOnlyOffersDefaultAndOmitsThinkingParameters() {
+        val catalog = """{"data":[
+            {"id":"kimi-k2.7-code","reasoning":{"supported_efforts":["off","high"]}},
+            {"id":"kimi-k2.7-code-2026","reasoning":{"mandatory":false,"supported_efforts":["low","max"]},
+                "supported_parameters":["enable_thinking","thinking_budget"]}
+        ]}"""
+        val requestBody = AtomicReference<String>()
+        withSseServer(
+            body = sseChunk(JSONObject().put("content", "ok"), finishReason = "stop"),
+            onRequest = { requestBody.set(it) },
+            catalogBody = catalog,
+        ) { baseUrl ->
+            val provider = OpenAiCompatibleProviderSetting(
+                id = "bailian-fixture", name = "Bailian", baseUrl = baseUrl, sourceType = ProviderSourceTypes.BAILIAN,
+            )
+            val models = runBlocking { RemoteModelFetcher.fetch(provider).getOrThrow() }.associateBy { it.modelId }
+            for (modelId in listOf("kimi-k2.7-code", "kimi-k2.7-code-2026")) {
+                val config = RuntimeConfigRepository.buildRuntimeConfig(provider, models.getValue(modelId))
+                assertEquals(modelId, listOf(ReasoningEffort.DEFAULT), config.reasoningCapabilities?.selectableEfforts)
+                assertEquals(modelId, ReasoningEffort.DEFAULT, config.reasoningEffort)
+
+                OpenAiChatCompletionsProvider.complete(
+                    request = providerRequest(baseUrl) { config },
+                    runController = AgentRunController(),
+                )
+
+                val request = JSONObject(requireNotNull(requestBody.get()))
+                assertEquals(modelId, request.getString("model"))
+                assertEquals(modelId, false, request.has("reasoning_effort"))
+                assertEquals(modelId, false, request.has("thinking"))
+                assertEquals(modelId, false, request.has("thinking_budget"))
+                assertEquals(modelId, false, request.has("enable_thinking"))
+            }
+        }
+    }
+
+    @Test
+    fun bailianKimiK27CodeRejectsExplicitEffortsFromConflictingCapabilities() {
+        val config = providerRequest("https://gateway.example/v1").config.copy(
+            providerSourceType = ProviderSourceTypes.BAILIAN,
+            model = "kimi-k2.7-code",
+            reasoningCapabilities = ModelReasoningCapabilities(
+                supportedEfforts = listOf(ReasoningEffort.HIGH),
+                canDisable = true,
+            ),
+        )
+        for (effort in listOf(ReasoningEffort.OFF, ReasoningEffort.HIGH)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                buildReasoningRequest(config, effort)
+            }
+        }
+    }
+
+    @Test
     fun toggleOnlyCatalogModelsOfferOffAndEncodeDisabledThinking() {
         val models = mapOf(
             ProviderSourceTypes.MOONSHOT to listOf("kimi-k2.5", "kimi-k2.6"),
