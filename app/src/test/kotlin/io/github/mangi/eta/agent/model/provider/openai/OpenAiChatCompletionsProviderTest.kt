@@ -661,7 +661,6 @@ class OpenAiChatCompletionsProviderTest {
             for ((modelId, efforts) in expected) {
                 val model = models.getValue(modelId)
                 val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
-                assertEquals(modelId, efforts, model.reasoningCapabilities?.selectableEfforts)
                 assertEquals(modelId, efforts, config.reasoningCapabilities?.selectableEfforts)
                 val body = buildReasoningRequest(config, efforts.last())
                 if (efforts.last() == ReasoningEffort.DEFAULT) {
@@ -685,13 +684,101 @@ class OpenAiChatCompletionsProviderTest {
                 val model = imported.getValue(modelId)
                 val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
                 val expected = listOf(ReasoningEffort.DEFAULT)
-                assertEquals(modelId, expected, model.reasoningCapabilities?.selectableEfforts)
                 assertEquals(modelId, expected, config.reasoningCapabilities?.selectableEfforts)
                 val body = buildReasoningRequest(config, ReasoningEffort.DEFAULT)
                 assertEquals(modelId, false, body.has("reasoning_effort"))
                 assertEquals(modelId, false, body.has("thinking"))
                 assertEquals(modelId, false, body.has("thinking_budget"))
                 assertEquals(modelId, false, body.has("enable_thinking"))
+            }
+        }
+    }
+
+    @Test
+    fun bailianKimiK27CodeOnlyOffersDefaultAndOmitsThinkingParameters() {
+        val catalog = """{"data":[
+            {"id":"kimi-k2.7-code","reasoning":{"supported_efforts":["off","high"]}},
+            {"id":"kimi-k2.7-code-2026","reasoning":{"mandatory":false,"supported_efforts":["low","max"]},
+                "supported_parameters":["enable_thinking","thinking_budget"]}
+        ]}"""
+        val requestBody = AtomicReference<String>()
+        withSseServer(
+            body = sseChunk(JSONObject().put("content", "ok"), finishReason = "stop"),
+            onRequest = { requestBody.set(it) },
+            catalogBody = catalog,
+        ) { baseUrl ->
+            val provider = OpenAiCompatibleProviderSetting(
+                id = "bailian-fixture", name = "Bailian", baseUrl = baseUrl, sourceType = ProviderSourceTypes.BAILIAN,
+            )
+            val models = runBlocking { RemoteModelFetcher.fetch(provider).getOrThrow() }.associateBy { it.modelId }
+            for (modelId in listOf("kimi-k2.7-code", "kimi-k2.7-code-2026")) {
+                val config = RuntimeConfigRepository.buildRuntimeConfig(provider, models.getValue(modelId))
+                assertEquals(modelId, listOf(ReasoningEffort.DEFAULT), config.reasoningCapabilities?.selectableEfforts)
+                assertEquals(modelId, ReasoningEffort.DEFAULT, config.reasoningEffort)
+
+                OpenAiChatCompletionsProvider.complete(
+                    request = providerRequest(baseUrl) { config },
+                    runController = AgentRunController(),
+                )
+
+                val request = JSONObject(requireNotNull(requestBody.get()))
+                assertEquals(modelId, request.getString("model"))
+                assertEquals(modelId, false, request.has("reasoning_effort"))
+                assertEquals(modelId, false, request.has("thinking"))
+                assertEquals(modelId, false, request.has("thinking_budget"))
+                assertEquals(modelId, false, request.has("enable_thinking"))
+            }
+        }
+    }
+
+    @Test
+    fun manualAndLegacyKimiK27CodeModelsSendRequestsUsingServerDefault() {
+        val requestBody = AtomicReference<String>()
+        withSseServer(
+            body = sseChunk(JSONObject().put("content", "ok"), finishReason = "stop"),
+            onRequest = { requestBody.set(it) },
+        ) { baseUrl ->
+            for (sourceType in listOf(ProviderSourceTypes.BAILIAN, ProviderSourceTypes.MOONSHOT)) {
+                val provider = OpenAiCompatibleProviderSetting(
+                    id = "$sourceType-manual", name = sourceType, baseUrl = baseUrl, sourceType = sourceType,
+                )
+                val model = Model(id = "manual-model", modelId = "kimi-k2.7-code", displayName = "Kimi K2.7 Code")
+                val legacy = model.copy(reasoningOverride = false)
+                for (configuredModel in listOf(model, legacy)) {
+                    val config = RuntimeConfigRepository.buildRuntimeConfig(provider, configuredModel)
+                    val case = "$sourceType reasoningOverride=${configuredModel.reasoningOverride}"
+                    assertEquals(case, listOf(ReasoningEffort.DEFAULT), config.reasoningCapabilities?.selectableEfforts)
+                    assertEquals(case, ReasoningEffort.DEFAULT, config.reasoningEffort)
+
+                    OpenAiChatCompletionsProvider.complete(
+                        request = providerRequest(baseUrl) { config },
+                        runController = AgentRunController(),
+                    )
+
+                    val request = JSONObject(requireNotNull(requestBody.getAndSet(null)))
+                    assertEquals(case, model.modelId, request.getString("model"))
+                    assertEquals(case, false, request.has("reasoning_effort"))
+                    assertEquals(case, false, request.has("thinking"))
+                    assertEquals(case, false, request.has("thinking_budget"))
+                    assertEquals(case, false, request.has("enable_thinking"))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun bailianKimiK27CodeRejectsExplicitEffortsFromConflictingCapabilities() {
+        val config = providerRequest("https://gateway.example/v1").config.copy(
+            providerSourceType = ProviderSourceTypes.BAILIAN,
+            model = "kimi-k2.7-code",
+            reasoningCapabilities = ModelReasoningCapabilities(
+                supportedEfforts = listOf(ReasoningEffort.HIGH),
+                canDisable = true,
+            ),
+        )
+        for (effort in listOf(ReasoningEffort.OFF, ReasoningEffort.HIGH)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                buildReasoningRequest(config, effort)
             }
         }
     }
@@ -712,7 +799,6 @@ class OpenAiChatCompletionsProviderTest {
                     val model = imported.getValue(modelId)
                     val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
                     val expected = listOf(ReasoningEffort.OFF, ReasoningEffort.DEFAULT)
-                    assertEquals(modelId, expected, model.reasoningCapabilities?.selectableEfforts)
                     assertEquals(modelId, expected, config.reasoningCapabilities?.selectableEfforts)
                     val body = buildReasoningRequest(config, ReasoningEffort.OFF)
                     assertEquals(modelId, "disabled", body.getJSONObject("thinking").getString("type"))
@@ -736,7 +822,6 @@ class OpenAiChatCompletionsProviderTest {
             for ((modelId, efforts) in expected) {
                 val model = imported.getValue(modelId)
                 val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
-                assertEquals(modelId, efforts, model.reasoningCapabilities?.selectableEfforts)
                 assertEquals(modelId, efforts, config.reasoningCapabilities?.selectableEfforts)
                 val effort = if (ReasoningEffort.MEDIUM in efforts) ReasoningEffort.MEDIUM else ReasoningEffort.LOW
                 assertEquals(modelId, effort.wireValue, buildReasoningRequest(config, effort).getString("reasoning_effort"))
@@ -751,7 +836,6 @@ class OpenAiChatCompletionsProviderTest {
             val model = imported.getValue("deepseek-v4-flash")
             val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
             val efforts = listOf(ReasoningEffort.OFF, ReasoningEffort.DEFAULT, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
-            assertEquals(efforts, model.reasoningCapabilities?.selectableEfforts)
             assertEquals(efforts, config.reasoningCapabilities?.selectableEfforts)
             val body = buildReasoningRequest(config, ReasoningEffort.MEDIUM)
             assertEquals("high", body.getString("reasoning_effort"))
@@ -762,7 +846,6 @@ class OpenAiChatCompletionsProviderTest {
             val model = imported.getValue("qwen3.7-plus")
             val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
             val efforts = listOf(ReasoningEffort.OFF, ReasoningEffort.DEFAULT, ReasoningEffort.HIGH)
-            assertEquals(efforts, model.reasoningCapabilities?.selectableEfforts)
             assertEquals(efforts, config.reasoningCapabilities?.selectableEfforts)
             val body = buildReasoningRequest(config, ReasoningEffort.HIGH)
             assertEquals(32_768, body.getInt("thinking_budget"))

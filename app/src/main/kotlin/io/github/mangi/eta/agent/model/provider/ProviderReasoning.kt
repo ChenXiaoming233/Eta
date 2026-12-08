@@ -41,7 +41,8 @@ internal object ProviderReasoning {
             ChatCompletionsReasoning.KIMI_K3,
             ChatCompletionsReasoning.STEP_LOW_HIGH,
             ChatCompletionsReasoning.STEP_LOW_MEDIUM_HIGH -> applyNamedReasoningEffort(request, effort)
-            ChatCompletionsReasoning.DEFAULT_ONLY, null -> return
+            ChatCompletionsReasoning.DEFAULT_ONLY,
+            ChatCompletionsReasoning.MANDATORY_DEFAULT_ONLY, null -> return
             ChatCompletionsReasoning.THINKING_TOGGLE,
             ChatCompletionsReasoning.THINKING_TOGGLE_KEEP_ALL -> applyThinkingToggle(request, effort)
             ChatCompletionsReasoning.QWEN_BUDGET -> applyQwenBudget(request, config, effort)
