@@ -732,6 +732,41 @@ class OpenAiChatCompletionsProviderTest {
     }
 
     @Test
+    fun manualAndLegacyKimiK27CodeModelsSendRequestsUsingServerDefault() {
+        val requestBody = AtomicReference<String>()
+        withSseServer(
+            body = sseChunk(JSONObject().put("content", "ok"), finishReason = "stop"),
+            onRequest = { requestBody.set(it) },
+        ) { baseUrl ->
+            for (sourceType in listOf(ProviderSourceTypes.BAILIAN, ProviderSourceTypes.MOONSHOT)) {
+                val provider = OpenAiCompatibleProviderSetting(
+                    id = "$sourceType-manual", name = sourceType, baseUrl = baseUrl, sourceType = sourceType,
+                )
+                val model = Model(id = "manual-model", modelId = "kimi-k2.7-code", displayName = "Kimi K2.7 Code")
+                val legacy = model.copy(reasoningOverride = false)
+                for (configuredModel in listOf(model, legacy)) {
+                    val config = RuntimeConfigRepository.buildRuntimeConfig(provider, configuredModel)
+                    val case = "$sourceType reasoningOverride=${configuredModel.reasoningOverride}"
+                    assertEquals(case, listOf(ReasoningEffort.DEFAULT), config.reasoningCapabilities?.selectableEfforts)
+                    assertEquals(case, ReasoningEffort.DEFAULT, config.reasoningEffort)
+
+                    OpenAiChatCompletionsProvider.complete(
+                        request = providerRequest(baseUrl) { config },
+                        runController = AgentRunController(),
+                    )
+
+                    val request = JSONObject(requireNotNull(requestBody.getAndSet(null)))
+                    assertEquals(case, model.modelId, request.getString("model"))
+                    assertEquals(case, false, request.has("reasoning_effort"))
+                    assertEquals(case, false, request.has("thinking"))
+                    assertEquals(case, false, request.has("thinking_budget"))
+                    assertEquals(case, false, request.has("enable_thinking"))
+                }
+            }
+        }
+    }
+
+    @Test
     fun bailianKimiK27CodeRejectsExplicitEffortsFromConflictingCapabilities() {
         val config = providerRequest("https://gateway.example/v1").config.copy(
             providerSourceType = ProviderSourceTypes.BAILIAN,
