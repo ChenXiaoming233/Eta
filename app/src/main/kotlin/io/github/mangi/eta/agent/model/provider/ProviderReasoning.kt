@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.model.provider
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.isReasoningBudgetParameter
+import io.github.mangi.eta.data.provider.ChatCompletionsReasoning
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
 import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
 import kotlin.math.max
@@ -15,16 +16,18 @@ internal object ProviderReasoning {
         request: JSONObject,
         config: AgentModelClient.ModelConfig,
     ) {
-        val effort = validatedEffort(config)
         val sourceType = sourceType(config)
-        if (
-            config.reasoningCapabilities == null &&
-            !isLegacyReasoningModel(sourceType, config.model)
-        ) {
-            return
+        if (config.reasoningCapabilities == null && !isLegacyReasoningModel(sourceType, config.model)) return
+
+        val effort = validatedEffort(config)
+        val rule = ReasoningCapabilityResolver.chatCompletionsRule(sourceType, config.model, config.reasoningCapabilities)
+        if (rule != null) {
+            require(rule.accepts(effort)) { "${config.model} 不支持 ${effort.displayName} thinking effort" }
         }
         if (effort == ReasoningEffort.DEFAULT) {
-            applyProviderDefault(request, config, sourceType)
+            if (rule == ChatCompletionsReasoning.THINKING_TOGGLE_KEEP_ALL && !request.has("thinking")) {
+                applyThinkingToggle(request, effort, keepAll = true)
+            }
             return
         }
         val hadEnableThinkingFalse = request.opt("enable_thinking") == false
@@ -33,18 +36,28 @@ internal object ProviderReasoning {
         } else if (hadEnableThinkingFalse) {
             request.remove("enable_thinking")
         }
-        when (sourceType) {
-            ProviderSourceTypes.BAILIAN -> applyBailian(request, config, effort)
-            ProviderSourceTypes.SILICONFLOW -> applySiliconFlow(request, config, effort)
-            ProviderSourceTypes.DEEPSEEK -> applyDeepSeek(request, effort)
-            ProviderSourceTypes.MOONSHOT -> applyMoonshot(request, config, effort)
-            ProviderSourceTypes.MIMO -> applyToggleOnlyProvider(request, "MiMo", effort)
-            ProviderSourceTypes.MINIMAX -> unsupportedEffort("MiniMax", effort)
-            ProviderSourceTypes.OPENROUTER -> applyOpenRouter(request, effort)
-            ProviderSourceTypes.STEPFUN -> applyStepFun(request, config, effort)
-            ProviderSourceTypes.OPENAI -> applyNamedReasoningEffort(request, effort)
-            ProviderSourceTypes.XAI -> applyNamedReasoningEffort(request, effort)
-            ProviderSourceTypes.CUSTOM -> applyCustom(request, config, effort, hadEnableThinkingFalse)
+        when (rule) {
+            ChatCompletionsReasoning.NAMED,
+            ChatCompletionsReasoning.KIMI_K3,
+            ChatCompletionsReasoning.STEP_LOW_HIGH,
+            ChatCompletionsReasoning.STEP_LOW_MEDIUM_HIGH -> applyNamedReasoningEffort(request, effort)
+            ChatCompletionsReasoning.DEFAULT_ONLY, null -> return
+            ChatCompletionsReasoning.THINKING_TOGGLE,
+            ChatCompletionsReasoning.THINKING_TOGGLE_KEEP_ALL -> applyThinkingToggle(request, effort)
+            ChatCompletionsReasoning.QWEN_BUDGET -> applyQwenBudget(request, config, effort)
+            ChatCompletionsReasoning.QWEN_NAMED -> {
+                request.remove("thinking_budget")
+                applyNamedReasoningEffort(request, effort)
+            }
+            ChatCompletionsReasoning.DEEPSEEK -> applyDeepSeek(request, effort)
+            ChatCompletionsReasoning.SILICONFLOW_NAMED -> applySiliconFlow(request, config, effort, usesNamedEffort = true)
+            ChatCompletionsReasoning.SILICONFLOW_BUDGET -> applySiliconFlow(request, config, effort, usesNamedEffort = false)
+            ChatCompletionsReasoning.OPENROUTER -> applyOpenRouter(request, effort)
+            ChatCompletionsReasoning.CUSTOM,
+            ChatCompletionsReasoning.CUSTOM_THINKING_SWITCH -> applyCustom(
+                request, config, effort, hadEnableThinkingFalse,
+                supportsEnableThinking = rule == ChatCompletionsReasoning.CUSTOM_THINKING_SWITCH,
+            )
         }
     }
 
@@ -65,26 +78,6 @@ internal object ProviderReasoning {
                 }
             },
         )
-    }
-
-    private fun applyProviderDefault(
-        request: JSONObject,
-        config: AgentModelClient.ModelConfig,
-        sourceType: String,
-    ) {
-        if (request.has("thinking")) return
-        val model = config.model.trim().lowercase()
-        if (
-            (sourceType == ProviderSourceTypes.MOONSHOT || sourceType == ProviderSourceTypes.BAILIAN) &&
-            model.startsWith("kimi-k2.6")
-        ) {
-            request.put(
-                "thinking",
-                JSONObject()
-                    .put("type", "enabled")
-                    .put("keep", "all")
-            )
-        }
     }
 
     fun applyAnthropicRequest(
@@ -118,31 +111,6 @@ internal object ProviderReasoning {
         }
     }
 
-    private fun applyBailian(
-        request: JSONObject,
-        config: AgentModelClient.ModelConfig,
-        effort: ReasoningEffort,
-    ) {
-        val model = config.model.trim().lowercase()
-        when {
-            model.startsWith("qwen3.7-") -> applyQwenBudget(request, config, effort)
-            model.startsWith("qwen3.8-") -> {
-                request.remove("thinking_budget")
-                applyNamedReasoningEffort(request, effort)
-            }
-            "deepseek" in model || model.startsWith("kimi-k3") ->
-                applyNamedReasoningEffort(request, effort)
-            model.startsWith("kimi-k2.6") || model.startsWith("kimi-k2.5") ->
-                applyToggleOnlyProvider(
-                    request = request,
-                    providerName = "百炼 Kimi",
-                    effort = effort,
-                    keepAll = model.startsWith("kimi-k2.6"),
-                )
-            else -> applyNamedReasoningEffort(request, effort)
-        }
-    }
-
     private fun applyQwenBudget(
         request: JSONObject,
         config: AgentModelClient.ModelConfig,
@@ -154,12 +122,12 @@ internal object ProviderReasoning {
             return
         }
         val requestedBudget = when (effort) {
-            ReasoningEffort.MINIMAL -> unsupportedEffort("百炼 Qwen", effort)
             ReasoningEffort.LOW -> 4_096
             ReasoningEffort.MEDIUM -> 16_384
             ReasoningEffort.HIGH -> 32_768
             ReasoningEffort.XHIGH -> 65_536
             ReasoningEffort.MAX -> config.reasoningCapabilities?.maxBudgetTokens ?: 65_536
+            ReasoningEffort.MINIMAL,
             ReasoningEffort.OFF,
             ReasoningEffort.DEFAULT -> return
         }
@@ -181,8 +149,8 @@ internal object ProviderReasoning {
         request: JSONObject,
         config: AgentModelClient.ModelConfig,
         effort: ReasoningEffort,
+        usesNamedEffort: Boolean,
     ) {
-        val usesNamedEffort = ReasoningCapabilityResolver.usesSiliconFlowNamedEffort(config.model)
         if (effort == ReasoningEffort.OFF) {
             request.put("enable_thinking", false)
             request.remove("thinking_budget")
@@ -217,12 +185,12 @@ internal object ProviderReasoning {
         applyThinkingToggle(request, effort)
         if (effort != ReasoningEffort.OFF) {
             val providerEffort = when (effort) {
-                ReasoningEffort.MINIMAL -> unsupportedEffort("DeepSeek", effort)
                 ReasoningEffort.LOW -> ReasoningEffort.LOW
                 ReasoningEffort.MEDIUM,
                 ReasoningEffort.HIGH -> ReasoningEffort.HIGH
                 ReasoningEffort.XHIGH,
                 ReasoningEffort.MAX -> ReasoningEffort.MAX
+                ReasoningEffort.MINIMAL,
                 ReasoningEffort.DEFAULT,
                 ReasoningEffort.OFF -> return
             }
@@ -230,58 +198,6 @@ internal object ProviderReasoning {
         } else {
             request.remove("reasoning_effort")
         }
-    }
-
-    private fun applyMoonshot(
-        request: JSONObject,
-        config: AgentModelClient.ModelConfig,
-        effort: ReasoningEffort,
-    ) {
-        val model = config.model.trim().lowercase()
-        when {
-            model.startsWith("kimi-k3") -> {
-                require(effort in setOf(ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX)) {
-                    "Kimi K3 不支持 ${effort.displayName} thinking effort"
-                }
-                applyNamedReasoningEffort(request, effort)
-            }
-            model.startsWith("kimi-k2.7-code") -> unsupportedEffort("Kimi K2.7 Code", effort)
-            model.startsWith("kimi-k2.6") || model.startsWith("kimi-k2.5") ->
-                applyToggleOnlyProvider(
-                    request = request,
-                    providerName = "Kimi",
-                    effort = effort,
-                    keepAll = model.startsWith("kimi-k2.6"),
-                )
-            else -> applyNamedReasoningEffort(request, effort)
-        }
-    }
-
-    private fun applyToggleOnlyProvider(
-        request: JSONObject,
-        providerName: String,
-        effort: ReasoningEffort,
-        keepAll: Boolean = false,
-    ) {
-        if (effort != ReasoningEffort.OFF) unsupportedEffort(providerName, effort)
-        applyThinkingToggle(request, effort, keepAll)
-    }
-
-    private fun applyStepFun(
-        request: JSONObject,
-        config: AgentModelClient.ModelConfig,
-        effort: ReasoningEffort,
-    ) {
-        val model = config.model.trim().lowercase()
-        val supported = if (model == "step-5-preview" || model == "step-3.7-flash") {
-            setOf(ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
-        } else {
-            setOf(ReasoningEffort.LOW, ReasoningEffort.HIGH)
-        }
-        require(effort in supported) {
-            "StepFun 不支持 ${effort.displayName} thinking effort"
-        }
-        applyNamedReasoningEffort(request, effort)
     }
 
     private fun applyThinkingToggle(
@@ -306,9 +222,9 @@ internal object ProviderReasoning {
         config: AgentModelClient.ModelConfig,
         effort: ReasoningEffort,
         hadEnableThinkingFalse: Boolean,
+        supportsEnableThinking: Boolean,
     ) {
         val capabilities = config.reasoningCapabilities
-        val supportsEnableThinking = capabilities?.supportsEnableThinking == true
         val budgetParameter = capabilities?.budgetParameter?.takeIf(::isReasoningBudgetParameter)
         budgetParameter?.let { request.remove(it) }
         if (effort == ReasoningEffort.OFF) {
@@ -320,7 +236,7 @@ internal object ProviderReasoning {
             }
             return
         }
-        if (supportsEnableThinking && (hadEnableThinkingFalse || capabilities.defaultEnabled == false)) {
+        if (supportsEnableThinking && (hadEnableThinkingFalse || capabilities?.defaultEnabled == false)) {
             request.put("enable_thinking", true)
         }
         if (budgetParameter != null && capabilities.supportsNamedEffort != true) {
@@ -336,9 +252,6 @@ internal object ProviderReasoning {
     private fun applyNamedReasoningEffort(request: JSONObject, effort: ReasoningEffort) {
         request.put("reasoning_effort", if (effort == ReasoningEffort.OFF) "none" else effort.wireValue)
     }
-
-    private fun unsupportedEffort(providerName: String, effort: ReasoningEffort): Nothing =
-        throw IllegalArgumentException("$providerName 不支持 ${effort.displayName} thinking effort")
 
     private fun validatedEffort(config: AgentModelClient.ModelConfig): ReasoningEffort {
         val effort = config.effectiveReasoningEffort
