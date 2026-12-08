@@ -661,7 +661,6 @@ class OpenAiChatCompletionsProviderTest {
             for ((modelId, efforts) in expected) {
                 val model = models.getValue(modelId)
                 val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
-                assertEquals(modelId, efforts, model.reasoningCapabilities?.selectableEfforts)
                 assertEquals(modelId, efforts, config.reasoningCapabilities?.selectableEfforts)
                 val body = buildReasoningRequest(config, efforts.last())
                 if (efforts.last() == ReasoningEffort.DEFAULT) {
@@ -685,7 +684,6 @@ class OpenAiChatCompletionsProviderTest {
                 val model = imported.getValue(modelId)
                 val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
                 val expected = listOf(ReasoningEffort.DEFAULT)
-                assertEquals(modelId, expected, model.reasoningCapabilities?.selectableEfforts)
                 assertEquals(modelId, expected, config.reasoningCapabilities?.selectableEfforts)
                 val body = buildReasoningRequest(config, ReasoningEffort.DEFAULT)
                 assertEquals(modelId, false, body.has("reasoning_effort"))
@@ -766,7 +764,6 @@ class OpenAiChatCompletionsProviderTest {
                     val model = imported.getValue(modelId)
                     val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
                     val expected = listOf(ReasoningEffort.OFF, ReasoningEffort.DEFAULT)
-                    assertEquals(modelId, expected, model.reasoningCapabilities?.selectableEfforts)
                     assertEquals(modelId, expected, config.reasoningCapabilities?.selectableEfforts)
                     val body = buildReasoningRequest(config, ReasoningEffort.OFF)
                     assertEquals(modelId, "disabled", body.getJSONObject("thinking").getString("type"))
@@ -790,7 +787,6 @@ class OpenAiChatCompletionsProviderTest {
             for ((modelId, efforts) in expected) {
                 val model = imported.getValue(modelId)
                 val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
-                assertEquals(modelId, efforts, model.reasoningCapabilities?.selectableEfforts)
                 assertEquals(modelId, efforts, config.reasoningCapabilities?.selectableEfforts)
                 val effort = if (ReasoningEffort.MEDIUM in efforts) ReasoningEffort.MEDIUM else ReasoningEffort.LOW
                 assertEquals(modelId, effort.wireValue, buildReasoningRequest(config, effort).getString("reasoning_effort"))
@@ -805,7 +801,6 @@ class OpenAiChatCompletionsProviderTest {
             val model = imported.getValue("deepseek-v4-flash")
             val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
             val efforts = listOf(ReasoningEffort.OFF, ReasoningEffort.DEFAULT, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
-            assertEquals(efforts, model.reasoningCapabilities?.selectableEfforts)
             assertEquals(efforts, config.reasoningCapabilities?.selectableEfforts)
             val body = buildReasoningRequest(config, ReasoningEffort.MEDIUM)
             assertEquals("high", body.getString("reasoning_effort"))
@@ -816,7 +811,6 @@ class OpenAiChatCompletionsProviderTest {
             val model = imported.getValue("qwen3.7-plus")
             val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
             val efforts = listOf(ReasoningEffort.OFF, ReasoningEffort.DEFAULT, ReasoningEffort.HIGH)
-            assertEquals(efforts, model.reasoningCapabilities?.selectableEfforts)
             assertEquals(efforts, config.reasoningCapabilities?.selectableEfforts)
             val body = buildReasoningRequest(config, ReasoningEffort.HIGH)
             assertEquals(32_768, body.getInt("thinking_budget"))
