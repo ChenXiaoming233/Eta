@@ -14,16 +14,15 @@ import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
-import io.github.mangi.eta.data.model.CustomProviderSetting
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ModelSource
-import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.isReasoningBudgetParameter
+import io.github.mangi.eta.data.model.openAiEndpointMode
 import io.github.mangi.eta.data.provider.OfficialModelCatalog
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
@@ -263,11 +262,7 @@ internal object RemoteModelFetcher {
             }
             else -> {
                 val sourceType = OfficialModelCatalog.reasoningSourceType(provider)
-                val endpointMode = when (provider) {
-                    is OpenAiCompatibleProviderSetting -> provider.endpointMode
-                    is CustomProviderSetting -> provider.endpointMode
-                    else -> null
-                }
+                val endpointMode = provider.openAiEndpointMode
                 val customChatCompletions = ProviderSourceRegistry.resolve(provider) == ProviderSourceTypes.CUSTOM &&
                     endpointMode != null && endpointMode != OpenAiEndpointMode.RESPONSES
                 OfficialModelCatalog.enrich(

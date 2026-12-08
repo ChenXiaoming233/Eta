@@ -9,16 +9,15 @@ import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
 import io.github.mangi.eta.data.model.AssistantOverlaySettings
 import io.github.mangi.eta.data.model.ConversationTitleSettings
-import io.github.mangi.eta.data.model.CustomProviderSetting
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
-import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.SubagentSettings
 import io.github.mangi.eta.data.model.enabledModel
+import io.github.mangi.eta.data.model.openAiEndpointMode
 import io.github.mangi.eta.data.model.runtimeProviderType
 import io.github.mangi.eta.data.model.selectedOrFirstModel
 import io.github.mangi.eta.data.provider.GeminiModelCapabilities
@@ -293,7 +292,7 @@ internal object RuntimeConfigRepository {
         val systemPrompt = provider.systemPrompt.orEmpty().trim()
         val sourceType = ProviderSourceRegistry.resolve(provider)
         val profile = ProviderConnectionProfile.forAuthMode(provider.authMode)
-        val endpointMode = profile?.endpointMode ?: provider.endpointMode()
+        val endpointMode = profile?.endpointMode ?: provider.openAiEndpointMode.orEmpty()
         val reasoningCapabilities = reasoningCapabilities(provider, model)
         return AgentModelClient.ModelConfig(
             providerId = provider.id,
@@ -336,7 +335,7 @@ internal object RuntimeConfigRepository {
         }
         val sourceType = ProviderSourceRegistry.resolve(provider)
         val inferOpenAiCatalog = sourceType == io.github.mangi.eta.data.model.ProviderSourceTypes.CUSTOM &&
-            provider.endpointMode() == OpenAiEndpointMode.RESPONSES
+            provider.openAiEndpointMode == OpenAiEndpointMode.RESPONSES
         return ReasoningCapabilityResolver.resolve(
             sourceType = if (inferOpenAiCatalog) {
                 io.github.mangi.eta.data.model.ProviderSourceTypes.OPENAI
@@ -346,12 +345,6 @@ internal object RuntimeConfigRepository {
             model = model,
             inferExactCatalogModel = inferOpenAiCatalog,
         )
-    }
-
-    private fun ProviderSetting.endpointMode(): String = when (this) {
-        is OpenAiCompatibleProviderSetting -> endpointMode
-        is CustomProviderSetting -> endpointMode
-        is AnthropicProviderSetting, is GeminiProviderSetting -> ""
     }
 
     private fun writeRuntimeConfig(

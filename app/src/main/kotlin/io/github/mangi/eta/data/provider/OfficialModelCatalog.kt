@@ -3,12 +3,11 @@ package io.github.mangi.eta.data.provider
 import io.github.mangi.eta.agent.model.provider.ProviderUrls
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ModelSource
-import io.github.mangi.eta.data.model.CustomProviderSetting
 import io.github.mangi.eta.data.model.GeminiProviderSetting
-import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
+import io.github.mangi.eta.data.model.openAiEndpointMode
 
 internal object OfficialModelCatalog {
     internal const val CURRENT_REVISION = 6
@@ -502,12 +501,7 @@ internal object OfficialModelCatalog {
     private fun catalogIdFor(provider: ProviderSetting): String? {
         val resolved = ProviderSourceRegistry.resolve(provider)
         if (resolved != ProviderSourceTypes.CUSTOM) return resolved
-        val endpointMode = when (provider) {
-            is OpenAiCompatibleProviderSetting -> provider.endpointMode
-            is CustomProviderSetting -> provider.endpointMode
-            else -> null
-        }
-        return ProviderSourceTypes.OPENAI.takeIf { endpointMode == OpenAiEndpointMode.RESPONSES }
+        return ProviderSourceTypes.OPENAI.takeIf { provider.openAiEndpointMode == OpenAiEndpointMode.RESPONSES }
     }
 
     private fun officialModel(

@@ -168,6 +168,13 @@ data class CustomProviderSetting(
     override val authMode: String = ProviderAuthModes.API_KEY,
 ) : ProviderSetting
 
+internal val ProviderSetting.openAiEndpointMode: String?
+    get() = when (this) {
+        is OpenAiCompatibleProviderSetting -> endpointMode
+        is CustomProviderSetting -> endpointMode
+        is AnthropicProviderSetting, is GeminiProviderSetting -> null
+    }
+
 internal val ProviderSetting.runtimeProviderType: String
     get() = when (this) {
         is AnthropicProviderSetting -> ProviderTypes.ANTHROPIC
