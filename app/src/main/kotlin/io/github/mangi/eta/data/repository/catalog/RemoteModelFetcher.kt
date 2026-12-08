@@ -464,11 +464,10 @@ internal object RemoteModelFetcher {
             .mapNotNull(ReasoningEffort::fromWireValue)
             .filter { it != ReasoningEffort.DEFAULT }
         val namedEfforts = declaredEfforts.filter { it != ReasoningEffort.OFF }
-        val catalogCapabilities = knownCapabilities.takeIf { namedEfforts.isEmpty() }
-        val useTopLevelEfforts = namedEfforts.isEmpty() && catalogCapabilities == null && topLevelEfforts.isNotEmpty()
+        val useTopLevelEfforts = namedEfforts.isEmpty() && knownCapabilities == null && topLevelEfforts.isNotEmpty()
         val supportedEfforts = when {
             namedEfforts.isNotEmpty() -> namedEfforts
-            catalogCapabilities != null -> catalogCapabilities.supportedEfforts
+            knownCapabilities != null -> knownCapabilities.supportedEfforts
             useTopLevelEfforts -> topLevelEfforts.filter { it != ReasoningEffort.OFF }
             supportsBudget && declaredEfforts.isEmpty() -> listOf(
                 ReasoningEffort.LOW,
@@ -479,29 +478,32 @@ internal object RemoteModelFetcher {
             )
             else -> emptyList()
         }
-        val mandatory = metadata?.boolean("mandatory") ?: catalogCapabilities?.mandatory ?: false
+        val explicitMandatory = metadata?.boolean("mandatory")
+        val explicitCanDisable = supportsEnableThinking || ReasoningEffort.OFF in declaredEfforts
+        val mandatory = explicitMandatory ?: if (explicitCanDisable) false else knownCapabilities?.mandatory ?: false
         val canDisable = when {
-            supportsEnableThinking || ReasoningEffort.OFF in declaredEfforts -> true
-            catalogCapabilities != null -> catalogCapabilities.canDisable
+            explicitCanDisable || explicitMandatory == false -> true
+            knownCapabilities != null -> knownCapabilities.canDisable
             useTopLevelEfforts -> ReasoningEffort.OFF in topLevelEfforts
             else -> metadata != null
         }
+        val fallbackDefaultEffort = knownCapabilities?.defaultEffort?.takeIf { it in supportedEfforts }
         return ModelReasoningCapabilities(
             supportedEfforts = supportedEfforts,
             defaultEffort = ReasoningEffort.fromWireValue(
                 metadata?.string("default_effort", "defaultEffort")
-            ) ?: catalogCapabilities?.defaultEffort,
-            defaultEnabled = metadata?.boolean("default_enabled", "defaultEnabled") ?: catalogCapabilities?.defaultEnabled,
+            ) ?: fallbackDefaultEffort,
+            defaultEnabled = metadata?.boolean("default_enabled", "defaultEnabled") ?: knownCapabilities?.defaultEnabled,
             mandatory = mandatory,
             canDisable = !mandatory && canDisable,
-            supportsBudget = supportsBudget || catalogCapabilities?.supportsBudget == true,
+            supportsBudget = supportsBudget || knownCapabilities?.supportsBudget == true,
             maxBudgetTokens = metadata?.positiveInt(
                 "max_budget_tokens",
                 "maxBudgetTokens",
                 "max_reasoning_tokens",
-            ) ?: catalogCapabilities?.maxBudgetTokens,
+            ) ?: knownCapabilities?.maxBudgetTokens,
             supportsMaxTokens = metadata?.boolean("supports_max_tokens", "supportsMaxTokens")
-                ?: catalogCapabilities?.supportsMaxTokens,
+                ?: knownCapabilities?.supportsMaxTokens,
             supportsEnableThinking = supportsEnableThinking,
         )
     }

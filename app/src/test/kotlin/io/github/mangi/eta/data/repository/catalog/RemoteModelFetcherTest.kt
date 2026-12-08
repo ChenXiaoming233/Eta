@@ -1,6 +1,7 @@
 package io.github.mangi.eta.data.repository.catalog
 
 import io.github.mangi.eta.data.model.Model
+import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
@@ -567,6 +568,87 @@ class RemoteModelFetcherTest {
         assertFalse(capabilities.canDisable)
         assertFalse(ReasoningEffort.OFF in capabilities.selectableEfforts)
         assertTrue(ReasoningEffort.MAX in capabilities.selectableEfforts)
+    }
+
+    @Test
+    fun knownMandatoryRuleSurvivesRemoteNamedEffortsWithoutMandatoryFlag() {
+        val model = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[{"id":"kimi-k3","reasoning":{"supported_efforts":["low","high"]}}]}"""
+        ) { modelId ->
+            ReasoningCapabilityResolver.knownCapabilities(ProviderSourceTypes.MOONSHOT, modelId)
+        }.single()
+
+        val capabilities = requireNotNull(model.reasoningCapabilities)
+        assertEquals(listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH), capabilities.supportedEfforts)
+        assertTrue(capabilities.mandatory)
+        assertFalse(capabilities.canDisable)
+        assertEquals(null, capabilities.defaultEffort)
+        assertEquals(
+            listOf(ReasoningEffort.DEFAULT, ReasoningEffort.LOW, ReasoningEffort.HIGH),
+            capabilities.selectableEfforts,
+        )
+    }
+
+    @Test
+    fun explicitRemoteDisableOrMandatoryFalseOverridesKnownMandatoryRule() {
+        val models = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[
+              {"id":"kimi-k3","reasoning":{"supported_efforts":["off","low","high"]}},
+              {"id":"kimi-k3-none","reasoning":{"supported_efforts":["none","low","high"]}},
+              {"id":"kimi-k3-beta","reasoning":{"supported_efforts":["low","high"],"mandatory":false}},
+              {"id":"kimi-k3-toggle","supported_parameters":["enable_thinking"],
+               "reasoning":{"supported_efforts":["low","high"]}}
+            ]}"""
+        ) { modelId ->
+            ReasoningCapabilityResolver.knownCapabilities(ProviderSourceTypes.MOONSHOT, modelId)
+        }.associateBy { it.modelId }
+
+        val expectedSelectable = listOf(
+            ReasoningEffort.OFF,
+            ReasoningEffort.DEFAULT,
+            ReasoningEffort.LOW,
+            ReasoningEffort.HIGH,
+        )
+        listOf("kimi-k3", "kimi-k3-none", "kimi-k3-beta", "kimi-k3-toggle").forEach { id ->
+            val capabilities = requireNotNull(models.getValue(id).reasoningCapabilities)
+            assertFalse(id, capabilities.mandatory)
+            assertTrue(id, capabilities.canDisable)
+            assertEquals(id, expectedSelectable, capabilities.selectableEfforts)
+        }
+        assertTrue(requireNotNull(models.getValue("kimi-k3-toggle").reasoningCapabilities).supportsEnableThinking)
+    }
+
+    @Test
+    fun remoteNamedEffortsInheritSafeKnownMetadata() {
+        val known = ModelReasoningCapabilities(
+            supportedEfforts = listOf(ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.MAX),
+            defaultEffort = ReasoningEffort.MAX,
+            defaultEnabled = true,
+            mandatory = false,
+            canDisable = true,
+            supportsBudget = true,
+            maxBudgetTokens = 262_144,
+            supportsMaxTokens = true,
+        )
+        val models = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[
+              {"id":"generic-reasoning-model","reasoning":{"supported_efforts":["low","max"]}},
+              {"id":"generic-reasoning-override","reasoning":{"supported_efforts":["low","max"],"default_effort":"low"}}
+            ]}"""
+        ) { known }.associateBy { it.modelId }
+
+        val inherited = requireNotNull(models.getValue("generic-reasoning-model").reasoningCapabilities)
+        assertEquals(listOf(ReasoningEffort.LOW, ReasoningEffort.MAX), inherited.supportedEfforts)
+        assertEquals(ReasoningEffort.MAX, inherited.defaultEffort)
+        assertEquals(true, inherited.defaultEnabled)
+        assertFalse(inherited.mandatory)
+        assertTrue(inherited.canDisable)
+        assertTrue(inherited.supportsBudget)
+        assertEquals(262_144, inherited.maxBudgetTokens)
+        assertEquals(true, inherited.supportsMaxTokens)
+
+        val overridden = requireNotNull(models.getValue("generic-reasoning-override").reasoningCapabilities)
+        assertEquals(ReasoningEffort.LOW, overridden.defaultEffort)
     }
 
     @Test
