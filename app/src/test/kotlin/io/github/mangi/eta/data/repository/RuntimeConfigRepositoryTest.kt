@@ -1,6 +1,7 @@
 package io.github.mangi.eta.data.repository
 
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.openai.OpenAiChatCompletionsProvider
 import io.github.mangi.eta.data.model.AssistantOverlaySettings
 import io.github.mangi.eta.data.model.ConversationTitleSettings
 import io.github.mangi.eta.data.model.CustomHeader
@@ -15,8 +16,10 @@ import io.github.mangi.eta.data.model.ReasoningEffort
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RuntimeConfigRepositoryTest {
@@ -116,6 +119,40 @@ class RuntimeConfigRepositoryTest {
         assertEquals(config.copy(autoCompactionEnabled = false), Json.decodeFromString<AgentModelClient.ModelConfig>(raw))
         assertEquals(config.autoCompactionEnabled,
             Json.decodeFromString<AgentModelClient.ModelConfig>(RuntimeConfigRepository.runtimeConfigJson(config)).autoCompactionEnabled)
+    }
+
+    @Test
+    fun disabledKimiK3ModelOverrideRecoversDefaultAndBuildsAValidRequest() {
+        val provider = OpenAiCompatibleProviderSetting(
+            id = "moonshot", name = "Moonshot", baseUrl = "https://api.moonshot.ai/v1",
+            sourceType = ProviderSourceTypes.MOONSHOT,
+        )
+        val storedModel = Json.decodeFromString<Model>(
+            """{
+                "id":"kimi", "modelId":"kimi-k3", "displayName":"Kimi K3",
+                "reasoningOverride":false,
+                "reasoningCapabilitiesOverride":{
+                    "supportedEfforts":["medium"], "defaultEffort":"medium", "canDisable":true
+                }
+            }""",
+        )
+
+        val config = RuntimeConfigRepository.buildRuntimeConfig(provider, storedModel)
+        assertTrue(config.thinkingEnabled)
+        assertEquals(ReasoningEffort.DEFAULT, config.reasoningEffort)
+        assertEquals(
+            listOf(ReasoningEffort.DEFAULT, ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX),
+            config.reasoningCapabilities?.selectableEfforts,
+        )
+        assertEquals(ReasoningEffort.MAX, config.reasoningCapabilities?.defaultEffort)
+
+        val body = OpenAiChatCompletionsProvider.buildRequestJson(
+            config, JSONArray("""[{"role":"user","content":"你好"}]"""), JSONArray(),
+        )
+        assertEquals("kimi-k3", body.getString("model"))
+        assertFalse(body.has("reasoning_effort"))
+        assertFalse(body.has("thinking"))
+        assertFalse(body.has("enable_thinking"))
     }
 
     @Test

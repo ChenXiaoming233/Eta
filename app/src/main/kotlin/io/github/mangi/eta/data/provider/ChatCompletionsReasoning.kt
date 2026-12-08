@@ -10,12 +10,15 @@ import io.github.mangi.eta.data.model.ReasoningEffort.MEDIUM
 import io.github.mangi.eta.data.model.ReasoningEffort.MINIMAL
 import io.github.mangi.eta.data.model.ReasoningEffort.OFF
 
-internal enum class ChatCompletionsReasoning(private val acceptedEfforts: Set<ReasoningEffort>? = null) {
+internal enum class ChatCompletionsReasoning(
+    private val acceptedEfforts: Set<ReasoningEffort>? = null,
+    val requiresModelReasoning: Boolean = false,
+) {
     NAMED,
     OPENROUTER,
     CUSTOM,
     CUSTOM_THINKING_SWITCH,
-    KIMI_K3(setOf(LOW, HIGH, MAX)),
+    KIMI_K3(setOf(LOW, HIGH, MAX), requiresModelReasoning = true),
     DEFAULT_ONLY(emptySet()),
     THINKING_TOGGLE(setOf(OFF)),
     THINKING_TOGGLE_KEEP_ALL(setOf(OFF)),
