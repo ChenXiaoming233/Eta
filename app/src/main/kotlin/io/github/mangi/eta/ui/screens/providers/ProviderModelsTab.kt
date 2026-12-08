@@ -869,13 +869,7 @@ private fun ModelEditDialog(
 ) {
     val nativeGemini = provider is GeminiProviderSetting
     val vertexGemini = (provider as? GeminiProviderSetting)?.isVertexAi == true
-    val initialCapabilities = when {
-        vertexGemini -> GeminiModelCapabilities.resolveVertexReasoning(model)
-        nativeGemini -> GeminiModelCapabilities.resolveReasoning(model)
-        ReasoningCapabilityResolver.chatCompletionsRule(provider, model.modelId) != null ->
-            RuntimeConfigRepository.reasoningCapabilities(provider, model)
-        else -> model.effectiveReasoningCapabilities
-    }
+    val initialCapabilities = RuntimeConfigRepository.reasoningCapabilities(provider, model)
     val displayNameState = remember(model.id, isNew) { TextFieldState(model.displayName) }
     val modelIdState = remember(model.id, isNew) { TextFieldState(model.modelId) }
     val chatCompletionsRule = ReasoningCapabilityResolver.chatCompletionsRule(provider, modelIdState.text.toString())
@@ -921,11 +915,7 @@ private fun ModelEditDialog(
             reasoningOverride = null,
             reasoningCapabilitiesOverride = null,
         )
-        val automaticCapabilities = when {
-            nativeGemini -> GeminiModelCapabilities.resolveReasoning(automaticModel)
-            chatCompletionsRule != null -> RuntimeConfigRepository.reasoningCapabilities(provider, automaticModel)
-            else -> model.reasoningCapabilities
-        }
+        val automaticCapabilities = RuntimeConfigRepository.reasoningCapabilities(provider, automaticModel)
         reasoningEnabled = if (nativeGemini) automaticCapabilities?.supportedEfforts.orEmpty().isNotEmpty()
             else model.reasoning == true
         selectedReasoningEfforts = automaticCapabilities
