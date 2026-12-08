@@ -20,9 +20,11 @@ import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.data.model.CustomBody
+import io.github.mangi.eta.data.model.CustomProviderSetting
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
+import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
@@ -509,6 +511,97 @@ class OpenAiChatCompletionsProviderTest {
         assertEquals(false, effortOffWithManualEnable.has("enable_thinking"))
     }
 
+    @Test
+    fun customGatewaySendsTheBudgetParameterDeclaredByTheCatalog() {
+        val catalog = """{"data":[
+            {"id":"thinking-model","supported_parameters":["thinking_budget"]},
+            {"id":"reasoning-model","supported_parameters":["reasoning_budget"]},
+            {"id":"mixed-model","supported_parameters":["reasoning_budget","reasoning_effort"],
+             "reasoning":{"supported_efforts":["none","high"]}},
+            {"id":"switch-model","supported_parameters":["reasoning_budget","enable_thinking"],
+             "reasoning":{"default_enabled":false,"max_budget_tokens":6000}},
+            {"id":"off-model","supported_parameters":["thinking_budget"],
+             "reasoning":{"supported_efforts":["none"]}}
+        ]}"""
+        val requestBody = AtomicReference<String>()
+        val response = sseChunk(JSONObject().put("content", "ok"), finishReason = "stop") + "data: [DONE]\n\n"
+        withSseServer(response, onRequest = requestBody::set, catalogBody = catalog) { baseUrl ->
+            val provider = OpenAiCompatibleProviderSetting(
+                id = "gateway-fixture", name = "Gateway", baseUrl = baseUrl,
+                sourceType = ProviderSourceTypes.CUSTOM,
+            )
+            val models = runBlocking { RemoteModelFetcher.fetch(provider).getOrThrow().associateBy(Model::modelId) }
+            fun send(model: Model, effort: ReasoningEffort, extraBody: String = ""): JSONObject {
+                val request = providerRequest(baseUrl) {
+                    it.copy(
+                        providerSourceType = provider.sourceType, model = model.modelId,
+                        reasoningCapabilities = RuntimeConfigRepository.reasoningCapabilities(provider, model),
+                        reasoningEffort = effort, extraBodyJson = extraBody,
+                    )
+                }
+                OpenAiChatCompletionsProvider.complete(request, AgentRunController())
+                return JSONObject(requestBody.get())
+            }
+
+            for ((modelId, parameter) in listOf("thinking-model" to "thinking_budget", "reasoning-model" to "reasoning_budget")) {
+                val sent = send(models.getValue(modelId), ReasoningEffort.HIGH, """{"reasoning_effort":"low"}""")
+                assertEquals(8_192, sent.optInt(parameter))
+                assertEquals(false, sent.has("reasoning_effort"))
+                assertEquals(false, sent.has("enable_thinking"))
+            }
+
+            val mixedModel = models.getValue("mixed-model")
+            val mixedBody = """{"reasoning_budget":1000}"""
+            val mixed = send(mixedModel, ReasoningEffort.HIGH, mixedBody)
+            assertEquals("high", mixed.getString("reasoning_effort"))
+            assertEquals(false, mixed.has("reasoning_budget"))
+
+            val mixedDefault = send(mixedModel, ReasoningEffort.DEFAULT, mixedBody)
+            assertEquals(1_000, mixedDefault.getInt("reasoning_budget"))
+            assertEquals(false, mixedDefault.has("reasoning_effort"))
+
+            val mixedOff = send(
+                mixedModel, ReasoningEffort.OFF,
+                """{"reasoning_budget":1000,"reasoning_effort":"high"}""",
+            )
+            assertEquals("none", mixedOff.getString("reasoning_effort"))
+            assertEquals(false, mixedOff.has("reasoning_budget"))
+            assertEquals(false, mixedOff.has("enable_thinking"))
+
+            val switchModel = models.getValue("switch-model").copy(
+                reasoningOverride = true,
+                reasoningCapabilitiesOverride = ModelReasoningCapabilities(
+                    supportedEfforts = listOf(ReasoningEffort.HIGH), defaultEnabled = true, canDisable = true,
+                ),
+            )
+            val enabledByCatalog = send(switchModel, ReasoningEffort.HIGH)
+            assertEquals(true, enabledByCatalog.getBoolean("enable_thinking"))
+            assertEquals(6_000, enabledByCatalog.getInt("reasoning_budget"))
+            assertEquals(false, enabledByCatalog.has("reasoning_effort"))
+
+            val enabled = send(switchModel, ReasoningEffort.HIGH, """{"enable_thinking":false,"reasoning_budget":1000}""")
+            assertEquals(true, enabled.getBoolean("enable_thinking"))
+            assertEquals(6_000, enabled.getInt("reasoning_budget"))
+            assertEquals(false, enabled.has("reasoning_effort"))
+
+            val disabled = send(
+                switchModel, ReasoningEffort.OFF,
+                """{"enable_thinking":true,"reasoning_budget":1000,"reasoning_effort":"high"}""",
+            )
+            assertEquals(false, disabled.getBoolean("enable_thinking"))
+            assertEquals(false, disabled.has("reasoning_budget"))
+            assertEquals(false, disabled.has("reasoning_effort"))
+
+            val offWithoutSwitch = send(
+                models.getValue("off-model"), ReasoningEffort.OFF,
+                """{"thinking_budget":1000,"reasoning_effort":"high"}""",
+            )
+            assertEquals("none", offWithoutSwitch.getString("reasoning_effort"))
+            assertEquals(false, offWithoutSwitch.has("thinking_budget"))
+            assertEquals(false, offWithoutSwitch.has("enable_thinking"))
+        }
+    }
+
     private fun customGatewayCatalogModels(): Triple<Model, Model, Model> {
         val (switchModel, defaultDisabledSwitchModel, effortModel) = RemoteModelFetcher.parseOpenAiModels(
             """{"data":[
@@ -625,6 +718,51 @@ class OpenAiChatCompletionsProviderTest {
             val budgetRequest = send(budget, ReasoningEffort.HIGH)
             assertEquals(8_192, budgetRequest.getInt("thinking_budget"))
             assertEquals(false, budgetRequest.has("reasoning_effort"))
+        }
+    }
+
+    @Test
+    fun budgetCatalogWithoutASwitchPreservesSiliconFlowOffButHidesCustomChatOff() {
+        val catalog = """{"data":[{"id":"budget-model","supported_parameters":["thinking_budget"],
+            "reasoning":{"max_budget_tokens":6000}}]}"""
+        val requestBody = AtomicReference<String>()
+        val response = sseChunk(JSONObject().put("content", "ok"), finishReason = "stop") + "data: [DONE]\n\n"
+        withSseServer(response, onRequest = requestBody::set, catalogBody = catalog) { baseUrl ->
+            val siliconFlow = OpenAiCompatibleProviderSetting(
+                id = "siliconflow-fixture", name = "SiliconFlow", baseUrl = baseUrl,
+                sourceType = ProviderSourceTypes.SILICONFLOW,
+            )
+            val customChat = siliconFlow.copy(
+                id = "gateway-fixture", name = "Gateway", sourceType = ProviderSourceTypes.CUSTOM,
+            )
+            val customProvider = CustomProviderSetting(id = "custom-fixture", name = "Custom", baseUrl = baseUrl)
+
+            for ((provider, expectsOff) in listOf(siliconFlow to true, customChat to false, customProvider to false)) {
+                val model = runBlocking { RemoteModelFetcher.fetch(provider).getOrThrow().single() }
+                val capabilities = requireNotNull(RuntimeConfigRepository.reasoningCapabilities(provider, model))
+                assertEquals(provider.name, expectsOff, ReasoningEffort.OFF in capabilities.selectableEfforts)
+
+                val request = providerRequest(baseUrl) {
+                    it.copy(
+                        providerSourceType = provider.sourceType, model = model.modelId,
+                        reasoningCapabilities = capabilities, reasoningEffort = ReasoningEffort.HIGH,
+                    )
+                }
+                OpenAiChatCompletionsProvider.complete(request, AgentRunController())
+                val sent = JSONObject(requestBody.get())
+                assertEquals(6_000, sent.getInt("thinking_budget"))
+                assertEquals(false, sent.has("reasoning_effort"))
+                if (expectsOff) {
+                    assertTrue(sent.getBoolean("enable_thinking"))
+                } else {
+                    assertEquals(false, sent.has("enable_thinking"))
+                }
+            }
+
+            val customResponses = customChat.copy(endpointMode = OpenAiEndpointMode.RESPONSES)
+            val responsesModel = runBlocking { RemoteModelFetcher.fetch(customResponses).getOrThrow().single() }
+            val responsesCapabilities = requireNotNull(RuntimeConfigRepository.reasoningCapabilities(customResponses, responsesModel))
+            assertTrue(ReasoningEffort.OFF in responsesCapabilities.selectableEfforts)
         }
     }
 

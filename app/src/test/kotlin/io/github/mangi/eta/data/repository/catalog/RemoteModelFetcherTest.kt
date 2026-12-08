@@ -397,6 +397,8 @@ class RemoteModelFetcherTest {
             model.reasoningCapabilities?.selectableEfforts,
         )
         assertTrue(model.reasoningCapabilities?.supportsBudget == true)
+        assertEquals("thinking_budget", model.reasoningCapabilities?.budgetParameter)
+        assertEquals(false, model.reasoningCapabilities?.supportsNamedEffort)
     }
 
     @Test
@@ -408,6 +410,9 @@ class RemoteModelFetcherTest {
 
             val capabilities = requireNotNull(model.reasoningCapabilities)
             assertTrue(capabilities.supportsBudget)
+            assertEquals(parameter, capabilities.budgetParameter)
+            assertEquals(false, capabilities.supportsNamedEffort)
+            assertFalse(capabilities.canDisable)
             assertEquals(
                 listOf(ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH, ReasoningEffort.XHIGH, ReasoningEffort.MAX),
                 capabilities.supportedEfforts,
@@ -426,6 +431,8 @@ class RemoteModelFetcherTest {
 
         val capabilities = requireNotNull(model.reasoningCapabilities)
         assertTrue(capabilities.supportsBudget)
+        assertEquals("thinking_budget", capabilities.budgetParameter)
+        assertEquals(true, capabilities.supportsNamedEffort)
         assertEquals(
             listOf(
                 ReasoningEffort.OFF,
@@ -435,6 +442,44 @@ class RemoteModelFetcherTest {
             ),
             capabilities.selectableEfforts,
         )
+    }
+
+    @Test
+    fun budgetParameterAndNamedEffortDeclarationsAreRecordedIndependently() {
+        val (explicit, nested) = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[
+                {"id":"explicit","supported_parameters":["reasoning_effort","reasoning_budget","thinking_budget"]},
+                {"id":"nested","supported_parameters":["thinking_budget"],"reasoning":{"supported_efforts":["high"]}}
+            ]}""",
+        ).map { requireNotNull(it.reasoningCapabilities) }
+
+        assertEquals("reasoning_budget", explicit.budgetParameter)
+        assertEquals(true, explicit.supportsNamedEffort)
+        assertEquals("thinking_budget", nested.budgetParameter)
+        assertEquals(true, nested.supportsNamedEffort)
+        assertEquals(listOf(ReasoningEffort.HIGH), nested.supportedEfforts)
+    }
+
+    @Test
+    fun budgetMetadataNeedsAnExplicitOffDeclarationOrSwitchToAllowOff() {
+        val (capped, notMandatory, explicitOff, mandatory) = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[
+                {"id":"capped","supported_parameters":["thinking_budget"],"reasoning":{"max_budget_tokens":6000}},
+                {"id":"optional","supported_parameters":["thinking_budget"],"reasoning":{"mandatory":false}},
+                {"id":"explicit-off","supported_parameters":["thinking_budget"],"reasoning":{"supported_efforts":["none"]}},
+                {"id":"mandatory","supported_parameters":["thinking_budget","enable_thinking"],"reasoning":{"mandatory":true}}
+            ]}""",
+            requireExplicitBudgetDisableSupport = true,
+        ) { null }.map { requireNotNull(it.reasoningCapabilities) }
+
+        assertFalse(capped.canDisable)
+        assertEquals(6_000, capped.maxBudgetTokens)
+        assertFalse(notMandatory.canDisable)
+        assertTrue(explicitOff.canDisable)
+        assertEquals(false, explicitOff.supportsNamedEffort)
+        assertTrue(ReasoningEffort.HIGH in explicitOff.selectableEfforts)
+        assertTrue(mandatory.mandatory)
+        assertFalse(mandatory.canDisable)
     }
 
     @Test

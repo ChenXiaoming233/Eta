@@ -37,9 +37,18 @@ data class Model(
     val effectiveReasoningCapabilities: ModelReasoningCapabilities?
         get() = when (reasoningOverride) {
             false -> null
-            true -> (reasoningCapabilitiesOverride ?: ModelReasoningCapabilities()).copy(
-                supportsEnableThinking = reasoningCapabilities?.supportsEnableThinking == true,
-            )
+            true -> {
+                val override = reasoningCapabilitiesOverride ?: ModelReasoningCapabilities()
+                val remote = reasoningCapabilities
+                override.copy(
+                    defaultEnabled = remote?.defaultEnabled ?: override.defaultEnabled,
+                    supportsBudget = remote?.budgetParameter != null || override.supportsBudget,
+                    supportsEnableThinking = remote?.supportsEnableThinking == true,
+                    budgetParameter = remote?.budgetParameter,
+                    supportsNamedEffort = remote?.supportsNamedEffort,
+                    maxBudgetTokens = if (remote?.budgetParameter != null) remote.maxBudgetTokens else override.maxBudgetTokens,
+                )
+            }
             null -> reasoningCapabilities
         }
 

@@ -4,6 +4,7 @@ import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
+import kotlinx.serialization.json.Json
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -317,6 +318,96 @@ class ProviderReasoningTest {
                 config(source = ProviderSourceTypes.SILICONFLOW, effort = effort),
             )
             assertEquals(budget, request.getInt("thinking_budget"))
+        }
+    }
+
+    @Test
+    fun customBudgetModelsSendIntegerBudgetsForEachEffort() {
+        val budgets = mapOf(
+            ReasoningEffort.MINIMAL to 128,
+            ReasoningEffort.LOW to 1_024,
+            ReasoningEffort.MEDIUM to 4_096,
+            ReasoningEffort.HIGH to 8_192,
+            ReasoningEffort.XHIGH to 16_384,
+            ReasoningEffort.MAX to 32_768,
+        )
+        for (parameter in listOf("thinking_budget", "reasoning_budget")) {
+            val capabilities = ModelReasoningCapabilities(
+                supportedEfforts = budgets.keys.toList(), budgetParameter = parameter, supportsNamedEffort = false,
+            )
+            for ((effort, budget) in budgets) {
+                val request = JSONObject().put("reasoning_effort", "low").put(parameter, 42)
+                ProviderReasoning.applyOpenAiCompatibleRequest(
+                    request, config(ProviderSourceTypes.CUSTOM, effort).copy(reasoningCapabilities = capabilities),
+                )
+                assertEquals(budget, request.get(parameter))
+                assertFalse(request.has("reasoning_effort"))
+                assertFalse(request.has("enable_thinking"))
+            }
+        }
+    }
+
+    @Test
+    fun customBudgetOffClearsBudgetWithoutAThinkingSwitch() {
+        for (parameter in listOf("thinking_budget", "reasoning_budget")) {
+            val capabilities = ModelReasoningCapabilities(
+                canDisable = true,
+                budgetParameter = parameter,
+                supportsNamedEffort = false,
+            )
+            val request = JSONObject().put(parameter, 4_096).put("reasoning_effort", "high")
+
+            ProviderReasoning.applyOpenAiCompatibleRequest(
+                request,
+                config(ProviderSourceTypes.CUSTOM, ReasoningEffort.OFF).copy(reasoningCapabilities = capabilities),
+            )
+
+            assertFalse(parameter, request.has(parameter))
+            assertEquals("none", request.getString("reasoning_effort"))
+            assertFalse(request.has("enable_thinking"))
+        }
+    }
+
+    @Test
+    fun customBudgetRespectsBothLimitsAndEnablesThinkingWhenDefaultIsDisabled() {
+        val selected = config(ProviderSourceTypes.CUSTOM, ReasoningEffort.MAX).copy(
+            reasoningCapabilities = ModelReasoningCapabilities(
+                supportedEfforts = listOf(ReasoningEffort.MAX),
+                defaultEnabled = false,
+                supportsEnableThinking = true,
+                budgetParameter = "thinking_budget",
+                maxBudgetTokens = 7_000,
+            ),
+        )
+        val cappedByModel = JSONObject()
+        val cappedByCompletion = JSONObject().put("max_completion_tokens", 8_000)
+
+        ProviderReasoning.applyOpenAiCompatibleRequest(cappedByModel, selected)
+        ProviderReasoning.applyOpenAiCompatibleRequest(cappedByCompletion, selected)
+
+        assertEquals(7_000, cappedByModel.getInt("thinking_budget"))
+        assertEquals(5_952, cappedByCompletion.getInt("thinking_budget"))
+        assertTrue(cappedByModel.getBoolean("enable_thinking"))
+        assertTrue(cappedByCompletion.getBoolean("enable_thinking"))
+    }
+
+    @Test
+    fun customGatewayUsesNamedEffortForLegacyCapabilitiesAndExplicitNamedSupport() {
+        val legacy = Json.decodeFromString<ModelReasoningCapabilities>(
+            """{"supportedEfforts":["high"],"supportsBudget":true}""",
+        )
+        assertEquals(null, legacy.budgetParameter)
+        assertEquals(null, legacy.supportsNamedEffort)
+
+        val mixed = legacy.copy(budgetParameter = "reasoning_budget", supportsNamedEffort = true)
+        for (capabilities in listOf(legacy, mixed)) {
+            val request = JSONObject()
+            ProviderReasoning.applyOpenAiCompatibleRequest(
+                request, config(ProviderSourceTypes.CUSTOM, ReasoningEffort.HIGH).copy(reasoningCapabilities = capabilities),
+            )
+            assertEquals("high", request.getString("reasoning_effort"))
+            assertFalse(request.has("reasoning_budget"))
+            assertFalse(request.has("thinking_budget"))
         }
     }
 

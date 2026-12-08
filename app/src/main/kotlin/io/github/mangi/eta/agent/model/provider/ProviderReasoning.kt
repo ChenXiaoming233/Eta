@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.model.provider
 
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.isReasoningBudgetParameter
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
 import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
 import kotlin.math.max
@@ -194,20 +195,22 @@ internal object ProviderReasoning {
             applyNamedReasoningEffort(request, ReasoningCapabilityResolver.siliconFlowNamedEffort(effort))
             return
         }
-        val budget = when (effort) {
-            ReasoningEffort.MINIMAL -> 128
-            ReasoningEffort.LOW -> 1_024
-            ReasoningEffort.MEDIUM -> 4_096
-            ReasoningEffort.HIGH -> 8_192
-            ReasoningEffort.XHIGH -> 16_384
-            ReasoningEffort.MAX -> 32_768
-            ReasoningEffort.OFF,
-            ReasoningEffort.DEFAULT -> return
-        }.coerceAtMost(config.reasoningCapabilities?.maxBudgetTokens ?: 32_768)
+        val budget = (budgetForEffort(effort) ?: return)
+            .coerceAtMost(config.reasoningCapabilities?.maxBudgetTokens ?: 32_768)
         if (config.reasoningCapabilities?.canDisable == true) {
             request.put("enable_thinking", true)
         }
         request.put("thinking_budget", budget)
+    }
+
+    private fun budgetForEffort(effort: ReasoningEffort): Int? = when (effort) {
+        ReasoningEffort.MINIMAL -> 128
+        ReasoningEffort.LOW -> 1_024
+        ReasoningEffort.MEDIUM -> 4_096
+        ReasoningEffort.HIGH -> 8_192
+        ReasoningEffort.XHIGH -> 16_384
+        ReasoningEffort.MAX -> 32_768
+        ReasoningEffort.OFF, ReasoningEffort.DEFAULT -> null
     }
 
     private fun applyDeepSeek(request: JSONObject, effort: ReasoningEffort) {
@@ -306,6 +309,8 @@ internal object ProviderReasoning {
     ) {
         val capabilities = config.reasoningCapabilities
         val supportsEnableThinking = capabilities?.supportsEnableThinking == true
+        val budgetParameter = capabilities?.budgetParameter?.takeIf(::isReasoningBudgetParameter)
+        budgetParameter?.let { request.remove(it) }
         if (effort == ReasoningEffort.OFF) {
             if (supportsEnableThinking) {
                 request.put("enable_thinking", false)
@@ -318,7 +323,14 @@ internal object ProviderReasoning {
         if (supportsEnableThinking && (hadEnableThinkingFalse || capabilities.defaultEnabled == false)) {
             request.put("enable_thinking", true)
         }
-        applyNamedReasoningEffort(request, effort)
+        if (budgetParameter != null && capabilities.supportsNamedEffort != true) {
+            val budget = budgetForEffort(effort) ?: return
+            val cappedBudget = budget.coerceAtMost(capabilities.maxBudgetTokens ?: budget)
+            request.remove("reasoning_effort")
+            request.put(budgetParameter, clampBudgetToCompletionLimit(request, cappedBudget))
+        } else {
+            applyNamedReasoningEffort(request, effort)
+        }
     }
 
     private fun applyNamedReasoningEffort(request: JSONObject, effort: ReasoningEffort) {

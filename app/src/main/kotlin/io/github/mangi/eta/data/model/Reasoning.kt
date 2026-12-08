@@ -71,6 +71,9 @@ object ReasoningEffortSerializer : KSerializer<ReasoningEffort> {
         ReasoningEffort.fromWireValue(decoder.decodeString()) ?: ReasoningEffort.DEFAULT
 }
 
+internal fun isReasoningBudgetParameter(name: String): Boolean =
+    name == "thinking_budget" || name == "reasoning_budget"
+
 @Serializable
 data class ModelReasoningCapabilities(
     val supportedEfforts: List<ReasoningEffort> = emptyList(),
@@ -82,6 +85,8 @@ data class ModelReasoningCapabilities(
     val maxBudgetTokens: Int? = null,
     val supportsMaxTokens: Boolean? = null,
     val supportsEnableThinking: Boolean = false,
+    val budgetParameter: String? = null,
+    val supportsNamedEffort: Boolean? = null,
 ) {
     val selectableEfforts: List<ReasoningEffort>
         get() = buildList {

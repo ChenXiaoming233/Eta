@@ -14,13 +14,19 @@ import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
+import io.github.mangi.eta.data.model.CustomProviderSetting
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ModelSource
+import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
+import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderSetting
+import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.isReasoningBudgetParameter
 import io.github.mangi.eta.data.provider.OfficialModelCatalog
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
+import io.github.mangi.eta.data.provider.ProviderSourceRegistry
 import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
 import java.util.UUID
 import kotlin.coroutines.resume
@@ -152,6 +158,7 @@ internal object RemoteModelFetcher {
 
     internal fun parseOpenAiModels(
         body: String,
+        requireExplicitBudgetDisableSupport: Boolean = false,
         knownReasoningCapabilities: (String) -> ModelReasoningCapabilities?,
     ): List<Model> =
         modelArray(body, "data").map { element ->
@@ -160,6 +167,7 @@ internal object RemoteModelFetcher {
                     defaultOwnedBy = null,
                     knownReasoningCapabilities = knownReasoningCapabilities,
                     topLevelReasoningEfforts = item.readTopLevelReasoningEfforts(),
+                    requireExplicitBudgetDisableSupport = requireExplicitBudgetDisableSupport,
                 )
             }
                 ?: error(
@@ -255,9 +263,16 @@ internal object RemoteModelFetcher {
             }
             else -> {
                 val sourceType = OfficialModelCatalog.reasoningSourceType(provider)
+                val endpointMode = when (provider) {
+                    is OpenAiCompatibleProviderSetting -> provider.endpointMode
+                    is CustomProviderSetting -> provider.endpointMode
+                    else -> null
+                }
+                val customChatCompletions = ProviderSourceRegistry.resolve(provider) == ProviderSourceTypes.CUSTOM &&
+                    endpointMode != null && endpointMode != OpenAiEndpointMode.RESPONSES
                 OfficialModelCatalog.enrich(
                     provider,
-                    parseOpenAiModels(body) { modelId ->
+                    parseOpenAiModels(body, requireExplicitBudgetDisableSupport = customChatCompletions) { modelId ->
                         ReasoningCapabilityResolver.knownCapabilities(sourceType, modelId)
                     },
                 )
@@ -354,16 +369,17 @@ internal object RemoteModelFetcher {
         defaultOwnedBy: String?,
         knownReasoningCapabilities: (String) -> ModelReasoningCapabilities? = { null },
         topLevelReasoningEfforts: List<ReasoningEffort> = emptyList(),
+        requireExplicitBudgetDisableSupport: Boolean = false,
     ): Model? {
         val modelId = string("id")?.trim().orEmpty()
         if (modelId.isBlank()) return null
         val architecture = this["architecture"]?.jsonObjectOrNull()
         val supportedParameters = stringList("supported_parameters", "supportedParameters").orEmpty()
         val reasoningMetadata = this["reasoning"]?.jsonObjectOrNull()
-        val supportsBudget = supportedParameters.any { it == "thinking_budget" || it == "reasoning_budget" }
+        val budgetParameter = supportedParameters.firstOrNull(::isReasoningBudgetParameter)
         val supportsEnableThinking = "enable_thinking" in supportedParameters
         val declaredReasoning = boolean("reasoning", "thinking", "supports_reasoning")
-            ?: true.takeIf { supportsBudget || supportsEnableThinking }
+            ?: true.takeIf { budgetParameter != null || supportsEnableThinking }
             ?: supportedParameters.supportsAny(
                 "reasoning",
                 "reasoning_effort",
@@ -400,10 +416,12 @@ internal object RemoteModelFetcher {
             reasoning = reasoning,
             reasoningCapabilities = parseReasoningCapabilities(
                 metadata = reasoningMetadata,
-                supportsBudget = supportsBudget,
+                budgetParameter = budgetParameter,
+                declaresReasoningEffort = "reasoning_effort" in supportedParameters,
                 supportsEnableThinking = supportsEnableThinking,
                 knownCapabilities = knownReasoningCapabilities(modelId).takeUnless { declaredReasoning == false },
                 topLevelEfforts = topLevelReasoningEfforts.takeUnless { declaredReasoning == false }.orEmpty(),
+                requireExplicitBudgetDisableSupport = requireExplicitBudgetDisableSupport,
             ),
             structuredOutput = boolean("structured_output", "structuredOutput")
                 ?: supportedParameters.supportsAny("structured_outputs", "response_format"),
@@ -452,24 +470,29 @@ internal object RemoteModelFetcher {
 
     private fun parseReasoningCapabilities(
         metadata: JsonObject?,
-        supportsBudget: Boolean,
+        budgetParameter: String?,
+        declaresReasoningEffort: Boolean,
         supportsEnableThinking: Boolean,
         knownCapabilities: ModelReasoningCapabilities?,
         topLevelEfforts: List<ReasoningEffort>,
+        requireExplicitBudgetDisableSupport: Boolean,
     ): ModelReasoningCapabilities? {
-        if (metadata == null && !supportsBudget && !supportsEnableThinking && topLevelEfforts.isEmpty()) return null
+        if (metadata == null && budgetParameter == null && !declaresReasoningEffort &&
+            !supportsEnableThinking && topLevelEfforts.isEmpty()
+        ) return null
         val declaredEfforts = metadata
             ?.stringList("supported_efforts", "supportedEfforts")
             .orEmpty()
             .mapNotNull(ReasoningEffort::fromWireValue)
             .filter { it != ReasoningEffort.DEFAULT }
         val namedEfforts = declaredEfforts.filter { it != ReasoningEffort.OFF }
+        val supportsNamedEffort = declaresReasoningEffort || namedEfforts.isNotEmpty() || topLevelEfforts.isNotEmpty()
         val useTopLevelEfforts = namedEfforts.isEmpty() && knownCapabilities == null && topLevelEfforts.isNotEmpty()
         val supportedEfforts = when {
             namedEfforts.isNotEmpty() -> namedEfforts
             knownCapabilities != null -> knownCapabilities.supportedEfforts
             useTopLevelEfforts -> topLevelEfforts.filter { it != ReasoningEffort.OFF }
-            supportsBudget && declaredEfforts.isEmpty() -> listOf(
+            budgetParameter != null -> listOf(
                 ReasoningEffort.LOW,
                 ReasoningEffort.MEDIUM,
                 ReasoningEffort.HIGH,
@@ -482,7 +505,10 @@ internal object RemoteModelFetcher {
         val explicitCanDisable = supportsEnableThinking || ReasoningEffort.OFF in declaredEfforts
         val mandatory = explicitMandatory ?: if (explicitCanDisable) false else knownCapabilities?.mandatory ?: false
         val canDisable = when {
-            explicitCanDisable || explicitMandatory == false -> true
+            explicitCanDisable -> true
+            requireExplicitBudgetDisableSupport && budgetParameter != null &&
+                !supportsNamedEffort && knownCapabilities == null -> false
+            explicitMandatory == false -> true
             knownCapabilities != null -> knownCapabilities.canDisable
             useTopLevelEfforts -> ReasoningEffort.OFF in topLevelEfforts
             else -> metadata != null
@@ -496,7 +522,7 @@ internal object RemoteModelFetcher {
             defaultEnabled = metadata?.boolean("default_enabled", "defaultEnabled") ?: knownCapabilities?.defaultEnabled,
             mandatory = mandatory,
             canDisable = !mandatory && canDisable,
-            supportsBudget = supportsBudget || knownCapabilities?.supportsBudget == true,
+            supportsBudget = budgetParameter != null || knownCapabilities?.supportsBudget == true,
             maxBudgetTokens = metadata?.positiveInt(
                 "max_budget_tokens",
                 "maxBudgetTokens",
@@ -505,6 +531,8 @@ internal object RemoteModelFetcher {
             supportsMaxTokens = metadata?.boolean("supports_max_tokens", "supportsMaxTokens")
                 ?: knownCapabilities?.supportsMaxTokens,
             supportsEnableThinking = supportsEnableThinking,
+            budgetParameter = budgetParameter,
+            supportsNamedEffort = supportsNamedEffort,
         )
     }
 

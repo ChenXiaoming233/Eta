@@ -253,6 +253,29 @@ class ReasoningCapabilityResolverTest {
     }
 
     @Test
+    fun userOverrideInheritsBudgetSupportFromTheRemoteParameter() {
+        val model = Model(
+            id = "id",
+            modelId = "budget-model",
+            displayName = "Budget model",
+            reasoning = true,
+            reasoningCapabilities = ModelReasoningCapabilities(
+                supportedEfforts = listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH),
+                supportsBudget = true,
+                budgetParameter = "reasoning_budget",
+            ),
+            reasoningOverride = true,
+            reasoningCapabilitiesOverride = ModelReasoningCapabilities(supportedEfforts = listOf(ReasoningEffort.HIGH)),
+        )
+
+        val capabilities = requireNotNull(ReasoningCapabilityResolver.resolve(ProviderSourceTypes.CUSTOM, model))
+
+        assertEquals(listOf(ReasoningEffort.HIGH), capabilities.supportedEfforts)
+        assertEquals("reasoning_budget", capabilities.budgetParameter)
+        assertTrue(capabilities.supportsBudget)
+    }
+
+    @Test
     fun responsesRelayInfersOnlyExactOfficialModelUnlessExplicitlyDisabled() {
         val inferred = ReasoningCapabilityResolver.resolve(
             sourceType = ProviderSourceTypes.OPENAI,
