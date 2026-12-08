@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.model.provider
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
+import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
 import kotlin.math.max
 import org.json.JSONObject
 
@@ -181,9 +182,17 @@ internal object ProviderReasoning {
         config: AgentModelClient.ModelConfig,
         effort: ReasoningEffort,
     ) {
+        val usesNamedEffort = ReasoningCapabilityResolver.usesSiliconFlowNamedEffort(config.model)
         if (effort == ReasoningEffort.OFF) {
             request.put("enable_thinking", false)
             request.remove("thinking_budget")
+            if (usesNamedEffort) request.remove("reasoning_effort")
+            return
+        }
+        if (usesNamedEffort) {
+            request.put("enable_thinking", true)
+            request.remove("thinking_budget")
+            applyNamedReasoningEffort(request, ReasoningCapabilityResolver.siliconFlowNamedEffort(effort))
             return
         }
         val budget = when (effort) {

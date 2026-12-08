@@ -450,6 +450,14 @@ internal object OfficialModelCatalog {
 
     internal fun enrich(catalogId: String?, models: List<Model>): List<Model> {
         if (catalogId == null) return models
+        if (catalogId == ProviderSourceTypes.SILICONFLOW) {
+            return models.map { model ->
+                if (!ReasoningCapabilityResolver.usesSiliconFlowNamedEffort(model.modelId)) return@map model
+                val capabilities = ReasoningCapabilityResolver.resolve(catalogId, model)
+                    ?: return@map model
+                model.copy(reasoning = true, reasoningCapabilities = capabilities)
+            }
+        }
         val officialById = modelsByCatalogId[catalogId]
             ?.associateBy { it.modelId.lowercase() }
             .orEmpty()

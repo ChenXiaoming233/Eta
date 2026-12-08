@@ -19,6 +19,20 @@ internal object ReasoningCapabilityResolver {
         ReasoningEffort.HIGH,
         ReasoningEffort.XHIGH,
     )
+    private val siliconFlowNamedEffortModels = setOf(
+        "pro/deepseek-ai/deepseek-v4",
+        "deepseek-ai/deepseek-v4-flash",
+        "pro/zai-org/glm-5.2",
+    )
+
+    fun usesSiliconFlowNamedEffort(modelId: String): Boolean =
+        modelId.trim().lowercase() in siliconFlowNamedEffortModels
+
+    fun siliconFlowNamedEffort(effort: ReasoningEffort): ReasoningEffort = when (effort) {
+        ReasoningEffort.OFF, ReasoningEffort.DEFAULT -> effort
+        ReasoningEffort.XHIGH, ReasoningEffort.MAX -> ReasoningEffort.MAX
+        else -> ReasoningEffort.HIGH
+    }
 
     fun resolve(
         sourceType: String,
@@ -26,7 +40,21 @@ internal object ReasoningCapabilityResolver {
         inferExactCatalogModel: Boolean = false,
     ): ModelReasoningCapabilities? {
         if (model.effectiveReasoning == false) return null
-        model.effectiveReasoningCapabilities?.let { return it }
+        val capabilities = model.effectiveReasoningCapabilities
+        if (sourceType == ProviderSourceTypes.SILICONFLOW && usesSiliconFlowNamedEffort(model.modelId)) {
+            val declared = capabilities ?: ModelReasoningCapabilities()
+            val efforts = declared.supportedEfforts.ifEmpty {
+                if (model.reasoningOverride == true) emptyList()
+                else listOf(ReasoningEffort.HIGH, ReasoningEffort.MAX)
+            }
+            return declared.copy(
+                supportedEfforts = efforts.map(::siliconFlowNamedEffort).distinct(),
+                defaultEffort = declared.defaultEffort?.let(::siliconFlowNamedEffort),
+                supportsBudget = false,
+                maxBudgetTokens = null,
+            )
+        }
+        capabilities?.let { return it }
         if (model.effectiveReasoning != true) {
             return if (inferExactCatalogModel) catalogCapabilities(sourceType, model.modelId) else null
         }

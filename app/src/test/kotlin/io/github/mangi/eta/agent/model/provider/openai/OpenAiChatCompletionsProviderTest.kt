@@ -21,10 +21,13 @@ import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
+import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
+import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.data.repository.catalog.RemoteModelFetcher
+import kotlinx.coroutines.runBlocking
 
 class OpenAiChatCompletionsProviderTest {
     @Test
@@ -445,6 +448,94 @@ class OpenAiChatCompletionsProviderTest {
     }
 
     @Test
+    fun siliconFlowImportedNamedEffortIsSentAsNamedEffort() {
+        val catalog = """{"data":[{"id":"deepseek-ai/DeepSeek-V4-Flash",
+            "reasoning_levels":["high","max"]}]}"""
+        val requestBody = AtomicReference<String>()
+        val response = sseChunk(JSONObject().put("content", "ok"), finishReason = "stop") + "data: [DONE]\n\n"
+        withSseServer(response, onRequest = requestBody::set, catalogBody = catalog) { baseUrl ->
+            val provider = OpenAiCompatibleProviderSetting(
+                id = "siliconflow-fixture", name = "SiliconFlow", baseUrl = baseUrl,
+                sourceType = ProviderSourceTypes.SILICONFLOW,
+            )
+            val model = runBlocking { RemoteModelFetcher.fetch(provider).getOrThrow().single() }
+            val capabilities = requireNotNull(RuntimeConfigRepository.reasoningCapabilities(provider, model))
+            assertEquals(listOf(ReasoningEffort.DEFAULT, ReasoningEffort.HIGH, ReasoningEffort.MAX), capabilities.selectableEfforts)
+            val request = providerRequest(baseUrl) {
+                it.copy(
+                    providerSourceType = provider.sourceType, model = model.modelId,
+                    reasoningCapabilities = capabilities, reasoningEffort = ReasoningEffort.HIGH,
+                )
+            }
+            OpenAiChatCompletionsProvider.complete(request, AgentRunController())
+        }
+
+        val sent = JSONObject(requestBody.get())
+        assertEquals("high", sent.optString("reasoning_effort"))
+        assertEquals(false, sent.has("thinking_budget"))
+    }
+
+    @Test
+    fun siliconFlowImportsNamedAndBudgetModelsWithTheirOwnRequestParameters() {
+        val catalog = """{"data":[
+            {"id":"deepseek-ai/DeepSeek-V4-Flash","reasoning_levels":["none","low","high","xhigh","max"],
+             "supported_parameters":["enable_thinking","thinking_budget"]},
+            {"id":"Pro/deepseek-ai/DeepSeek-V4"},
+            {"id":"Pro/zai-org/GLM-5.2"},
+            {"id":"Qwen/Qwen3-8B","supported_parameters":["enable_thinking","thinking_budget"]}
+        ]}"""
+        val requestBody = AtomicReference<String>()
+        val response = sseChunk(JSONObject().put("content", "ok"), finishReason = "stop") + "data: [DONE]\n\n"
+        withSseServer(response, onRequest = requestBody::set, catalogBody = catalog) { baseUrl ->
+            val provider = OpenAiCompatibleProviderSetting(
+                id = "siliconflow-fixture", name = "SiliconFlow", baseUrl = baseUrl,
+                sourceType = ProviderSourceTypes.SILICONFLOW,
+            )
+            val (flash, pro, glm, budget) = runBlocking { RemoteModelFetcher.fetch(provider).getOrThrow() }
+            fun send(model: Model, effort: ReasoningEffort, extraBody: String = ""): JSONObject {
+                val request = providerRequest(baseUrl) {
+                    it.copy(
+                        providerSourceType = provider.sourceType, model = model.modelId,
+                        reasoningCapabilities = RuntimeConfigRepository.reasoningCapabilities(provider, model),
+                        reasoningEffort = effort, extraBodyJson = extraBody,
+                    )
+                }
+                OpenAiChatCompletionsProvider.complete(request, AgentRunController())
+                return JSONObject(requestBody.get())
+            }
+
+            val namedEfforts = listOf(ReasoningEffort.DEFAULT, ReasoningEffort.HIGH, ReasoningEffort.MAX)
+            assertEquals(listOf(ReasoningEffort.OFF) + namedEfforts, flash.reasoningCapabilities?.selectableEfforts)
+            assertEquals(namedEfforts, pro.reasoningCapabilities?.selectableEfforts)
+            assertEquals(namedEfforts, glm.reasoningCapabilities?.selectableEfforts)
+            assertTrue(budget.reasoningCapabilities?.supportsBudget == true)
+
+            for (model in listOf(flash, pro, glm)) {
+                for (effort in listOf(ReasoningEffort.HIGH, ReasoningEffort.MAX)) {
+                    val sent = send(model, effort, """{"enable_thinking":false,"thinking_budget":1024}""")
+                    assertEquals(effort.wireValue, sent.getString("reasoning_effort"))
+                    assertTrue(sent.getBoolean("enable_thinking"))
+                    assertEquals(false, sent.has("thinking_budget"))
+                }
+            }
+
+            val off = send(flash, ReasoningEffort.OFF, """{"reasoning_effort":"max","thinking_budget":1024}""")
+            assertEquals(false, off.getBoolean("enable_thinking"))
+            assertEquals(false, off.has("reasoning_effort"))
+            assertEquals(false, off.has("thinking_budget"))
+
+            val default = send(flash, ReasoningEffort.DEFAULT)
+            assertEquals(false, default.has("enable_thinking"))
+            assertEquals(false, default.has("reasoning_effort"))
+            assertEquals(false, default.has("thinking_budget"))
+
+            val budgetRequest = send(budget, ReasoningEffort.HIGH)
+            assertEquals(8_192, budgetRequest.getInt("thinking_budget"))
+            assertEquals(false, budgetRequest.has("reasoning_effort"))
+        }
+    }
+
+    @Test
     fun completeRejectsStreamThatEndsBeforeDone() {
         val body = sseChunk(JSONObject().put("content", "partial"))
 
@@ -587,11 +678,20 @@ class OpenAiChatCompletionsProviderTest {
         body: String,
         onRequest: (String) -> Unit = {},
         writeBody: ((OutputStream) -> Unit)? = null,
+        catalogBody: String? = null,
         block: (String) -> Unit
     ) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val executor = Executors.newSingleThreadExecutor()
         server.executor = executor
+        if (catalogBody != null) {
+            server.createContext("/models") { exchange ->
+                val bytes = catalogBody.toByteArray(Charsets.UTF_8)
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+            }
+        }
         server.createContext("/chat/completions") { exchange ->
             onRequest(exchange.requestBody.use { input ->
                 input.readBytes().toString(Charsets.UTF_8)
