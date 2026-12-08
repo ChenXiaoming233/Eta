@@ -66,6 +66,7 @@ internal object ReasoningCapabilityResolver {
             ProviderSourceTypes.BAILIAN -> when {
                 model.startsWith("qwen3.7-") -> ChatCompletionsReasoning.QWEN_BUDGET
                 model.startsWith("qwen3.8-") -> ChatCompletionsReasoning.QWEN_NAMED
+                model.startsWith("kimi-k2.7-code") -> ChatCompletionsReasoning.DEFAULT_ONLY
                 model.startsWith("kimi-k2.6") -> ChatCompletionsReasoning.THINKING_TOGGLE_KEEP_ALL
                 model.startsWith("kimi-k2.5") -> ChatCompletionsReasoning.THINKING_TOGGLE
                 else -> ChatCompletionsReasoning.NAMED
