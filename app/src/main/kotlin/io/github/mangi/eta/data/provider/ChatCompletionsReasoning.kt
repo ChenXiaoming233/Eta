@@ -20,6 +20,7 @@ internal enum class ChatCompletionsReasoning(
     CUSTOM_THINKING_SWITCH,
     KIMI_K3(setOf(LOW, HIGH, MAX), requiresModelReasoning = true),
     DEFAULT_ONLY(emptySet()),
+    MANDATORY_DEFAULT_ONLY(emptySet(), requiresModelReasoning = true),
     THINKING_TOGGLE(setOf(OFF)),
     THINKING_TOGGLE_KEEP_ALL(setOf(OFF)),
     STEP_LOW_HIGH(setOf(LOW, HIGH)),

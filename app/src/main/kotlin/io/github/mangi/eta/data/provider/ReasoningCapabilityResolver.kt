@@ -56,19 +56,16 @@ internal object ReasoningCapabilityResolver {
     ): ChatCompletionsReasoning? {
         val model = modelId.trim().lowercase()
         return when (sourceType) {
-            ProviderSourceTypes.MOONSHOT -> when {
-                model.startsWith("kimi-k3") -> ChatCompletionsReasoning.KIMI_K3
-                model.startsWith("kimi-k2.7-code") -> ChatCompletionsReasoning.DEFAULT_ONLY
+            ProviderSourceTypes.MOONSHOT, ProviderSourceTypes.BAILIAN -> when {
+                model.startsWith("kimi-k2.7-code") -> ChatCompletionsReasoning.MANDATORY_DEFAULT_ONLY
                 model.startsWith("kimi-k2.6") -> ChatCompletionsReasoning.THINKING_TOGGLE_KEEP_ALL
                 model.startsWith("kimi-k2.5") -> ChatCompletionsReasoning.THINKING_TOGGLE
-                else -> ChatCompletionsReasoning.NAMED
-            }
-            ProviderSourceTypes.BAILIAN -> when {
-                model.startsWith("qwen3.7-") -> ChatCompletionsReasoning.QWEN_BUDGET
-                model.startsWith("qwen3.8-") -> ChatCompletionsReasoning.QWEN_NAMED
-                model.startsWith("kimi-k2.7-code") -> ChatCompletionsReasoning.DEFAULT_ONLY
-                model.startsWith("kimi-k2.6") -> ChatCompletionsReasoning.THINKING_TOGGLE_KEEP_ALL
-                model.startsWith("kimi-k2.5") -> ChatCompletionsReasoning.THINKING_TOGGLE
+                sourceType == ProviderSourceTypes.MOONSHOT && model.startsWith("kimi-k3") ->
+                    ChatCompletionsReasoning.KIMI_K3
+                sourceType == ProviderSourceTypes.BAILIAN && model.startsWith("qwen3.7-") ->
+                    ChatCompletionsReasoning.QWEN_BUDGET
+                sourceType == ProviderSourceTypes.BAILIAN && model.startsWith("qwen3.8-") ->
+                    ChatCompletionsReasoning.QWEN_NAMED
                 else -> ChatCompletionsReasoning.NAMED
             }
             ProviderSourceTypes.MIMO -> ChatCompletionsReasoning.THINKING_TOGGLE

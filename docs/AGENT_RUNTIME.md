@@ -129,7 +129,7 @@ Chat Completions 与 Responses 共用的通用 OpenAI 兼容目录依次采用�
 
 采用顶层档位时，该组的 `none` 或 `off`、远端显式 `reasoning.mandatory=false`、或者远端明确支持的思考开关可启用 Off。远端未显式声明 `reasoning.mandatory` 且未通过 `off`/`none` 或 `enable_thinking` 声明可关闭时，即使远端提供了具名档位，也继续继承内置规则的强制推理与开关限制。最终 `mandatory=true` 时隐藏 Off。仅声明支持思考且没有可用能力或规则的模型只显示 Default。
 
-目录保存按上述优先级解析出的候选档位。模型设置和运行时读取能力时，按当前端点、Provider 和模型的请求规则过滤档位。切换到 Responses 时可直接读取目录中保留的具名档位。空数组或只含无法识别档位的数组沿用目录回退。已识别的具名档位全部被过滤时，菜单只保留 Default 和规则允许的 Off。Off 要求合并后的能力允许关闭且当前规则支持关闭编码。Moonshot Kimi K3 的 Chat Completions 端点只接受 Low、High、Max 三个具名档位，远端的关闭声明和手动覆盖都受同一规则约束。失效的会话档位沿用现有回退规则。
+目录保存按上述优先级解析出的候选档位。模型设置和运行时读取 Chat Completions 能力时，按 Provider 和模型的请求规则过滤具名档位。切换到 Responses 时可以读取目录中保留的具名档位，已被旧版本的 Chat 请求规则裁剪的记录需要刷新一次目录才能恢复远端档位。空数组或只含无法识别档位的数组沿用目录回退。已识别的具名档位全部被当前 Chat 请求规则过滤时，菜单只保留 Default 和规则允许的 Off。Off 要求合并后的能力允许关闭且当前规则支持关闭编码。Moonshot Kimi K3 的 Chat Completions 端点只接受 Low、High、Max 三个具名档位，远端的关闭声明和手动覆盖都受同一规则约束。百炼和 Moonshot 的 Kimi K2.7 Code 在 Chat Completions 只提供 Default，手动添加的模型和带有旧思考关闭设置的模型也使用服务端默认行为。失效的会话档位沿用现有回退规则。
 
 自定义 Chat Completions 网关显式选择推理档位或 Off 时，Eta 先移除高级请求体中目录识别出的预算字段。纯预算模型显式选择 Low、Medium、High、XHigh、Max 时，按目录在 `supported_parameters` 中首先列出的 `thinking_budget` 或 `reasoning_budget` 发送整数预算，依次为 1,024、4,096、8,192、16,384、32,768 token。手动为纯预算模型启用 Minimal 时使用 128 token。预算受目录中的模型预算上限及预留回答空间后的 `max_completion_tokens` 限制。预算编码会清除高级请求体中的 `reasoning_effort`。目录声明 `reasoning_effort` 或提供具名档位时，Eta 使用 `reasoning_effort` 编码显式档位。Default 保留高级请求体中的设置，由服务端决定实际行为。旧目录数据刷新后会采用新读取的预算字段，刷新前沿用 `reasoning_effort`。
 
