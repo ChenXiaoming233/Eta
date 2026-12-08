@@ -336,7 +336,8 @@ internal object RuntimeConfigRepository {
         val sourceType = ProviderSourceRegistry.resolve(provider)
         val inferOpenAiCatalog = sourceType == io.github.mangi.eta.data.model.ProviderSourceTypes.CUSTOM &&
             provider.openAiEndpointMode == OpenAiEndpointMode.RESPONSES
-        return ReasoningCapabilityResolver.resolve(
+        val rule = ReasoningCapabilityResolver.chatCompletionsRule(provider, model.modelId, model.effectiveReasoningCapabilities)
+        val capabilities = ReasoningCapabilityResolver.resolve(
             sourceType = if (inferOpenAiCatalog) {
                 io.github.mangi.eta.data.model.ProviderSourceTypes.OPENAI
             } else {
@@ -344,7 +345,9 @@ internal object RuntimeConfigRepository {
             },
             model = model,
             inferExactCatalogModel = inferOpenAiCatalog,
-        )
+            chatCompletionsRule = rule,
+        ) ?: return null
+        return rule?.constrain(capabilities) ?: capabilities
     }
 
     private fun writeRuntimeConfig(

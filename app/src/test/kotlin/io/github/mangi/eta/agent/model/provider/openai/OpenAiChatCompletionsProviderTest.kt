@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
@@ -630,6 +631,208 @@ class OpenAiChatCompletionsProviderTest {
                 customBody = customBody,
             )
         }
+        return OpenAiChatCompletionsProvider.buildRequestJson(request.config, request.messages, request.tools)
+    }
+
+    @Test
+    fun moonshotKimiK3CatalogOnlyOffersEffortsTheRequestCanEncode() {
+        val catalog = """{"data":[
+            {"id":"kimi-k3","reasoning":{"supported_efforts":["low","high"]}},
+            {"id":"kimi-k3-optional","reasoning":{"mandatory":false}},
+            {"id":"kimi-k3-off","reasoning":{"supported_efforts":["off","low","high"]}},
+            {"id":"kimi-k3-none","reasoning":{"supported_efforts":["none","low","high"]}},
+            {"id":"kimi-k3-switch","supported_parameters":["enable_thinking"]},
+            {"id":"kimi-k3-minimal","reasoning":{"supported_efforts":["minimal"]}},
+            {"id":"kimi-k3-empty","reasoning":{"supported_efforts":[]}},
+            {"id":"kimi-k3-unknown","reasoning":{"supported_efforts":["turbo"]}}
+        ]}"""
+        withImportedChatModels(ProviderSourceTypes.MOONSHOT, catalog) { provider, models ->
+            val lowHigh = listOf(ReasoningEffort.DEFAULT, ReasoningEffort.LOW, ReasoningEffort.HIGH)
+            val expected = mapOf(
+                "kimi-k3" to lowHigh,
+                "kimi-k3-optional" to lowHigh + ReasoningEffort.MAX,
+                "kimi-k3-off" to lowHigh,
+                "kimi-k3-none" to lowHigh,
+                "kimi-k3-switch" to lowHigh + ReasoningEffort.MAX,
+                "kimi-k3-minimal" to listOf(ReasoningEffort.DEFAULT),
+                "kimi-k3-empty" to lowHigh + ReasoningEffort.MAX,
+                "kimi-k3-unknown" to lowHigh + ReasoningEffort.MAX,
+            )
+            for ((modelId, efforts) in expected) {
+                val model = models.getValue(modelId)
+                val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
+                assertEquals(modelId, efforts, model.reasoningCapabilities?.selectableEfforts)
+                assertEquals(modelId, efforts, config.reasoningCapabilities?.selectableEfforts)
+                val body = buildReasoningRequest(config, efforts.last())
+                if (efforts.last() == ReasoningEffort.DEFAULT) {
+                    assertEquals(modelId, false, body.has("reasoning_effort"))
+                } else {
+                    assertEquals(modelId, efforts.last().wireValue, body.getString("reasoning_effort"))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun defaultOnlyCatalogModelsIgnoreRemoteExplicitEfforts() {
+        val models = mapOf(
+            ProviderSourceTypes.MOONSHOT to "kimi-k2.7-code",
+            ProviderSourceTypes.MINIMAX to "MiniMax-M3",
+        )
+        for ((sourceType, modelId) in models) {
+            val catalog = """{"data":[{"id":"$modelId","reasoning":{"supported_efforts":["off","high"]}}]}"""
+            withImportedChatModels(sourceType, catalog) { provider, imported ->
+                val model = imported.getValue(modelId)
+                val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
+                val expected = listOf(ReasoningEffort.DEFAULT)
+                assertEquals(modelId, expected, model.reasoningCapabilities?.selectableEfforts)
+                assertEquals(modelId, expected, config.reasoningCapabilities?.selectableEfforts)
+                val body = buildReasoningRequest(config, ReasoningEffort.DEFAULT)
+                assertEquals(modelId, false, body.has("reasoning_effort"))
+                assertEquals(modelId, false, body.has("thinking"))
+                assertEquals(modelId, false, body.has("thinking_budget"))
+                assertEquals(modelId, false, body.has("enable_thinking"))
+            }
+        }
+    }
+
+    @Test
+    fun toggleOnlyCatalogModelsOfferOffAndEncodeDisabledThinking() {
+        val models = mapOf(
+            ProviderSourceTypes.MOONSHOT to listOf("kimi-k2.5", "kimi-k2.6"),
+            ProviderSourceTypes.BAILIAN to listOf("kimi-k2.5"),
+            ProviderSourceTypes.MIMO to listOf("mimo-v2.6-pro"),
+        )
+        for ((sourceType, modelIds) in models) {
+            val entries = modelIds.joinToString(",") {
+                """{"id":"$it","reasoning":{"supported_efforts":["high"]}}"""
+            }
+            withImportedChatModels(sourceType, """{"data":[$entries]}""") { provider, imported ->
+                for (modelId in modelIds) {
+                    val model = imported.getValue(modelId)
+                    val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
+                    val expected = listOf(ReasoningEffort.OFF, ReasoningEffort.DEFAULT)
+                    assertEquals(modelId, expected, model.reasoningCapabilities?.selectableEfforts)
+                    assertEquals(modelId, expected, config.reasoningCapabilities?.selectableEfforts)
+                    val body = buildReasoningRequest(config, ReasoningEffort.OFF)
+                    assertEquals(modelId, "disabled", body.getJSONObject("thinking").getString("type"))
+                    assertEquals(modelId, false, body.has("reasoning_effort"))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun stepFunCatalogFiltersEffortsPerModelAndEncodesTheRemainingEfforts() {
+        val catalog = """{"data":[
+            {"id":"step-5-preview","reasoning":{"supported_efforts":["off","low","medium","high","max"]}},
+            {"id":"step-3.5-flash-2603","reasoning":{"supported_efforts":["off","low","medium","high","max"]}}
+        ]}"""
+        withImportedChatModels(ProviderSourceTypes.STEPFUN, catalog) { provider, imported ->
+            val expected = mapOf(
+                "step-5-preview" to listOf(ReasoningEffort.DEFAULT, ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH),
+                "step-3.5-flash-2603" to listOf(ReasoningEffort.DEFAULT, ReasoningEffort.LOW, ReasoningEffort.HIGH),
+            )
+            for ((modelId, efforts) in expected) {
+                val model = imported.getValue(modelId)
+                val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
+                assertEquals(modelId, efforts, model.reasoningCapabilities?.selectableEfforts)
+                assertEquals(modelId, efforts, config.reasoningCapabilities?.selectableEfforts)
+                val effort = if (ReasoningEffort.MEDIUM in efforts) ReasoningEffort.MEDIUM else ReasoningEffort.LOW
+                assertEquals(modelId, effort.wireValue, buildReasoningRequest(config, effort).getString("reasoning_effort"))
+            }
+        }
+    }
+
+    @Test
+    fun deepSeekAndQwenCatalogFilterMinimalAndKeepTheirRequestEncodings() {
+        val deepSeek = """{"data":[{"id":"deepseek-v4-flash","reasoning":{"supported_efforts":["minimal","medium","high"]}}]}"""
+        withImportedChatModels(ProviderSourceTypes.DEEPSEEK, deepSeek) { provider, imported ->
+            val model = imported.getValue("deepseek-v4-flash")
+            val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
+            val efforts = listOf(ReasoningEffort.OFF, ReasoningEffort.DEFAULT, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
+            assertEquals(efforts, model.reasoningCapabilities?.selectableEfforts)
+            assertEquals(efforts, config.reasoningCapabilities?.selectableEfforts)
+            val body = buildReasoningRequest(config, ReasoningEffort.MEDIUM)
+            assertEquals("high", body.getString("reasoning_effort"))
+        }
+
+        val bailian = """{"data":[{"id":"qwen3.7-plus","reasoning":{"supported_efforts":["minimal","high"]}}]}"""
+        withImportedChatModels(ProviderSourceTypes.BAILIAN, bailian) { provider, imported ->
+            val model = imported.getValue("qwen3.7-plus")
+            val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
+            val efforts = listOf(ReasoningEffort.OFF, ReasoningEffort.DEFAULT, ReasoningEffort.HIGH)
+            assertEquals(efforts, model.reasoningCapabilities?.selectableEfforts)
+            assertEquals(efforts, config.reasoningCapabilities?.selectableEfforts)
+            val body = buildReasoningRequest(config, ReasoningEffort.HIGH)
+            assertEquals(32_768, body.getInt("thinking_budget"))
+            assertEquals(false, body.has("reasoning_effort"))
+        }
+    }
+
+    @Test
+    fun missingCapabilitiesStillRejectKnownInvalidEffortsAndAllowOrdinaryLegacyRequests() {
+        val base = providerRequest("https://gateway.example/v1").config.copy(
+            reasoningCapabilities = null, reasoningEffort = null, thinkingEnabled = false,
+        )
+        val kimi = base.copy(providerSourceType = ProviderSourceTypes.MOONSHOT, model = "kimi-k3")
+        assertThrows(IllegalArgumentException::class.java) {
+            buildReasoningRequest(kimi, ReasoningEffort.OFF)
+        }
+
+        val body = buildReasoningRequest(base.copy(model = "plain-chat"), null)
+        assertEquals(false, body.has("reasoning_effort"))
+        assertEquals(false, body.has("thinking"))
+        assertEquals(false, body.has("enable_thinking"))
+    }
+
+    @Test
+    fun completeSendsOrdinaryMiniMaxModelWithTheRuntimeOffDefault() {
+        val requestBody = AtomicReference<String>()
+        withSseServer(
+            body = sseChunk(JSONObject().put("content", "ok"), finishReason = "stop"),
+            onRequest = { requestBody.set(it) },
+        ) { baseUrl ->
+            val provider = OpenAiCompatibleProviderSetting(
+                id = "manual-minimax",
+                name = "MiniMax",
+                baseUrl = baseUrl,
+                sourceType = ProviderSourceTypes.MINIMAX,
+            )
+            val model = Model(id = "manual-model", modelId = "MiniMax-M3", displayName = "MiniMax M3")
+            val config = RuntimeConfigRepository.buildRuntimeConfig(provider, model)
+            assertEquals(null, config.reasoningCapabilities)
+            assertEquals(ReasoningEffort.OFF, config.reasoningEffort)
+
+            OpenAiChatCompletionsProvider.complete(
+                request = providerRequest(baseUrl) { config },
+                runController = AgentRunController(),
+            )
+
+            val request = JSONObject(requireNotNull(requestBody.get()))
+            assertEquals(model.modelId, request.getString("model"))
+            assertEquals(false, request.has("reasoning_effort"))
+            assertEquals(false, request.has("thinking"))
+            assertEquals(false, request.has("enable_thinking"))
+        }
+    }
+
+    private fun withImportedChatModels(
+        sourceType: String,
+        catalog: String,
+        check: (OpenAiCompatibleProviderSetting, Map<String, Model>) -> Unit,
+    ) {
+        withSseServer(body = "", catalogBody = catalog) { baseUrl ->
+            val provider = OpenAiCompatibleProviderSetting(
+                id = "$sourceType-fixture", name = sourceType, baseUrl = baseUrl, sourceType = sourceType,
+            )
+            val models = runBlocking { RemoteModelFetcher.fetch(provider).getOrThrow() }.associateBy { it.modelId }
+            check(provider, models)
+        }
+    }
+
+    private fun buildReasoningRequest(config: AgentModelClient.ModelConfig, effort: ReasoningEffort?): JSONObject {
+        val request = providerRequest(config.baseUrl) { config.copy(reasoningEffort = effort) }
         return OpenAiChatCompletionsProvider.buildRequestJson(request.config, request.messages, request.tools)
     }
 

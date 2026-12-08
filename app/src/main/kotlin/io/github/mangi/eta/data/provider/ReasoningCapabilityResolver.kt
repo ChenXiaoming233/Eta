@@ -2,8 +2,11 @@ package io.github.mangi.eta.data.provider
 
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
+import io.github.mangi.eta.data.model.OpenAiEndpointMode
+import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.openAiEndpointMode
 
 internal object ReasoningCapabilityResolver {
     private val lowToMax = listOf(
@@ -34,10 +37,68 @@ internal object ReasoningCapabilityResolver {
         else -> ReasoningEffort.HIGH
     }
 
+    fun chatCompletionsRule(
+        provider: ProviderSetting,
+        modelId: String,
+        capabilities: ModelReasoningCapabilities? = null,
+    ): ChatCompletionsReasoning? {
+        val endpoint = ProviderConnectionProfile.forAuthMode(provider.authMode)?.endpointMode
+            ?: provider.openAiEndpointMode
+            ?: return null
+        if (endpoint == OpenAiEndpointMode.RESPONSES) return null
+        return chatCompletionsRule(ProviderSourceRegistry.resolve(provider), modelId, capabilities)
+    }
+
+    fun chatCompletionsRule(
+        sourceType: String,
+        modelId: String,
+        capabilities: ModelReasoningCapabilities?,
+    ): ChatCompletionsReasoning? {
+        val model = modelId.trim().lowercase()
+        return when (sourceType) {
+            ProviderSourceTypes.MOONSHOT -> when {
+                model.startsWith("kimi-k3") -> ChatCompletionsReasoning.KIMI_K3
+                model.startsWith("kimi-k2.7-code") -> ChatCompletionsReasoning.DEFAULT_ONLY
+                model.startsWith("kimi-k2.6") -> ChatCompletionsReasoning.THINKING_TOGGLE_KEEP_ALL
+                model.startsWith("kimi-k2.5") -> ChatCompletionsReasoning.THINKING_TOGGLE
+                else -> ChatCompletionsReasoning.NAMED
+            }
+            ProviderSourceTypes.BAILIAN -> when {
+                model.startsWith("qwen3.7-") -> ChatCompletionsReasoning.QWEN_BUDGET
+                model.startsWith("qwen3.8-") -> ChatCompletionsReasoning.QWEN_NAMED
+                model.startsWith("kimi-k2.6") -> ChatCompletionsReasoning.THINKING_TOGGLE_KEEP_ALL
+                model.startsWith("kimi-k2.5") -> ChatCompletionsReasoning.THINKING_TOGGLE
+                else -> ChatCompletionsReasoning.NAMED
+            }
+            ProviderSourceTypes.MIMO -> ChatCompletionsReasoning.THINKING_TOGGLE
+            ProviderSourceTypes.MINIMAX -> ChatCompletionsReasoning.DEFAULT_ONLY
+            ProviderSourceTypes.STEPFUN -> if (model == "step-5-preview" || model == "step-3.7-flash") {
+                ChatCompletionsReasoning.STEP_LOW_MEDIUM_HIGH
+            } else {
+                ChatCompletionsReasoning.STEP_LOW_HIGH
+            }
+            ProviderSourceTypes.DEEPSEEK -> ChatCompletionsReasoning.DEEPSEEK
+            ProviderSourceTypes.SILICONFLOW -> if (usesSiliconFlowNamedEffort(model)) {
+                ChatCompletionsReasoning.SILICONFLOW_NAMED
+            } else {
+                ChatCompletionsReasoning.SILICONFLOW_BUDGET
+            }
+            ProviderSourceTypes.OPENROUTER -> ChatCompletionsReasoning.OPENROUTER
+            ProviderSourceTypes.CUSTOM -> if (capabilities?.supportsEnableThinking == true) {
+                ChatCompletionsReasoning.CUSTOM_THINKING_SWITCH
+            } else {
+                ChatCompletionsReasoning.CUSTOM
+            }
+            ProviderSourceTypes.OPENAI, ProviderSourceTypes.XAI -> ChatCompletionsReasoning.NAMED
+            else -> null
+        }
+    }
+
     fun resolve(
         sourceType: String,
         model: Model,
         inferExactCatalogModel: Boolean = false,
+        chatCompletionsRule: ChatCompletionsReasoning? = null,
     ): ModelReasoningCapabilities? {
         if (model.effectiveReasoning == false) return null
         val capabilities = model.effectiveReasoningCapabilities
@@ -58,7 +119,7 @@ internal object ReasoningCapabilityResolver {
         if (model.effectiveReasoning != true) {
             return if (inferExactCatalogModel) catalogCapabilities(sourceType, model.modelId) else null
         }
-        return knownCapabilities(sourceType, model.modelId)
+        return knownCapabilities(sourceType, model.modelId, chatCompletionsRule)
             ?: ModelReasoningCapabilities(
                 defaultEnabled = true,
                 mandatory = false,
@@ -69,9 +130,13 @@ internal object ReasoningCapabilityResolver {
     fun knownCapabilities(
         sourceType: String,
         modelId: String,
+        chatCompletionsRule: ChatCompletionsReasoning? = null,
     ): ModelReasoningCapabilities? =
         catalogCapabilities(sourceType, modelId)
             ?: familyCapabilities(sourceType, modelId)
+            ?: if (sourceType == ProviderSourceTypes.BAILIAN && chatCompletionsRule == ChatCompletionsReasoning.THINKING_TOGGLE) {
+                capabilities(emptyList(), canDisable = true)
+            } else null
 
     fun catalogCapabilities(
         sourceType: String,

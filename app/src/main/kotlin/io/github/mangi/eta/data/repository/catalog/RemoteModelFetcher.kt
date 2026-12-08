@@ -268,9 +268,16 @@ internal object RemoteModelFetcher {
                 OfficialModelCatalog.enrich(
                     provider,
                     parseOpenAiModels(body, requireExplicitBudgetDisableSupport = customChatCompletions) { modelId ->
-                        ReasoningCapabilityResolver.knownCapabilities(sourceType, modelId)
+                        ReasoningCapabilityResolver.knownCapabilities(
+                            sourceType, modelId, ReasoningCapabilityResolver.chatCompletionsRule(provider, modelId),
+                        )
                     },
-                )
+                ).map { model ->
+                    val capabilities = model.reasoningCapabilities ?: return@map model
+                    val rule = ReasoningCapabilityResolver.chatCompletionsRule(provider, model.modelId, capabilities)
+                        ?: return@map model
+                    model.copy(reasoningCapabilities = rule.constrain(capabilities))
+                }
             }
         }
     }

@@ -129,6 +129,8 @@ Chat Completions 与 Responses 共用的通用 OpenAI 兼容目录依次采用�
 
 采用顶层档位时，该组的 `none` 或 `off`、远端显式 `reasoning.mandatory=false`、或者远端明确支持的思考开关可启用 Off。远端未显式声明 `reasoning.mandatory` 且未通过 `off`/`none` 或 `enable_thinking` 声明可关闭时，即使远端提供了具名档位，也继续继承内置规则的强制推理与开关限制。最终 `mandatory=true` 时隐藏 Off。仅声明支持思考且没有可用能力或规则的模型只显示 Default。
 
+Chat Completions 先按上述优先级选出候选档位，再按当前 Provider 和模型的请求规则过滤。空数组或只含无法识别档位的数组沿用目录回退。已识别的具名档位全部被过滤时，菜单只保留 Default 和规则允许的 Off。Off 要求合并后的能力允许关闭且当前规则支持关闭编码。Moonshot Kimi K3 只接受 Low、High、Max 三个具名档位，远端的关闭声明和手动覆盖都受同一规则约束。运行时读取已保存的目录能力时也应用过滤，失效的会话档位沿用现有回退规则。
+
 自定义 Chat Completions 网关显式选择推理档位或 Off 时，Eta 先移除高级请求体中目录识别出的预算字段。纯预算模型显式选择 Low、Medium、High、XHigh、Max 时，按目录在 `supported_parameters` 中首先列出的 `thinking_budget` 或 `reasoning_budget` 发送整数预算，依次为 1,024、4,096、8,192、16,384、32,768 token。手动为纯预算模型启用 Minimal 时使用 128 token。预算受目录中的模型预算上限及预留回答空间后的 `max_completion_tokens` 限制。预算编码会清除高级请求体中的 `reasoning_effort`。目录声明 `reasoning_effort` 或提供具名档位时，Eta 使用 `reasoning_effort` 编码显式档位。Default 保留高级请求体中的设置，由服务端决定实际行为。旧目录数据刷新后会采用新读取的预算字段，刷新前沿用 `reasoning_effort`。
 
 自定义 Chat Completions 网关在 `supported_parameters` 声明 `enable_thinking` 时，Off 发送 `"enable_thinking": false` 并移除 `reasoning_effort`。其余允许关闭的模型在 Off 时发送 `"reasoning_effort": "none"`，包括允许 Off 的纯预算模型和同时支持预算及具名档位的模型。对于声明 `enable_thinking` 的网关，显式档位仅在原自定义请求体含 `"enable_thinking": false` 或当前模型能力的 `default_enabled` 为 `false` 时补发 `"enable_thinking": true`。自定义 Chat Completions 网关中无内置规则的纯预算模型需要目录声明思考开关或支持 `off` / `none` 才自动开放 Off。所有 OpenAI 兼容 Chat Completions 请求在显式档位或 Off 时都会清理自定义请求体中冲突的顶层布尔 `enable_thinking` 开关。

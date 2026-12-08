@@ -78,6 +78,7 @@ import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.provider.GeminiModelCapabilities
+import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
 import io.github.mangi.eta.data.repository.ModelRepository
 import io.github.mangi.eta.data.repository.catalog.RemoteModelFetcher
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
@@ -522,8 +523,7 @@ internal fun ProviderModelsTab(
     if (activeEditingModel != null) {
         ModelEditDialog(
             show = editingModel != null,
-            nativeGemini = provider is GeminiProviderSetting,
-            vertexGemini = (provider as? GeminiProviderSetting)?.isVertexAi == true,
+            provider = provider,
             model = activeEditingModel,
             isNew = isCreatingModel,
             isSaving = isMutatingModel,
@@ -857,8 +857,7 @@ private fun ModelListItem(
 @Composable
 private fun ModelEditDialog(
     show: Boolean,
-    nativeGemini: Boolean,
-    vertexGemini: Boolean,
+    provider: ProviderSetting,
     model: Model,
     isNew: Boolean,
     isSaving: Boolean,
@@ -868,16 +867,22 @@ private fun ModelEditDialog(
     onSubmit: (Model) -> Unit,
     onDelete: (() -> Unit)?,
 ) {
+    val nativeGemini = provider is GeminiProviderSetting
+    val vertexGemini = (provider as? GeminiProviderSetting)?.isVertexAi == true
     val initialCapabilities = when {
         vertexGemini -> GeminiModelCapabilities.resolveVertexReasoning(model)
         nativeGemini -> GeminiModelCapabilities.resolveReasoning(model)
+        ReasoningCapabilityResolver.chatCompletionsRule(provider, model.modelId) != null ->
+            RuntimeConfigRepository.reasoningCapabilities(provider, model)
         else -> model.effectiveReasoningCapabilities
     }
     val displayNameState = remember(model.id, isNew) { TextFieldState(model.displayName) }
     val modelIdState = remember(model.id, isNew) { TextFieldState(model.modelId) }
+    val chatCompletionsRule = ReasoningCapabilityResolver.chatCompletionsRule(provider, modelIdState.text.toString())
     val availableEfforts = when {
         vertexGemini -> GeminiModelCapabilities.requestReasoningCapabilities(modelIdState.text.toString()).supportedEfforts
         nativeGemini -> GeminiModelCapabilities.configurableEfforts
+        chatCompletionsRule != null -> editableReasoningEfforts.filter(chatCompletionsRule::accepts)
         else -> editableReasoningEfforts
     }
     val contextWindowOverrideTextState = remember(model.id, isNew) {
@@ -907,9 +912,16 @@ private fun ModelEditDialog(
 
     fun resetAutomaticReasoning() {
         reasoningOverrideActive = false
-        val automaticCapabilities = if (nativeGemini) GeminiModelCapabilities.resolveReasoning(
-            model.copy(modelId = modelIdState.text.toString(), reasoningOverride = null, reasoningCapabilitiesOverride = null),
-        ) else model.reasoningCapabilities
+        val automaticModel = model.copy(
+            modelId = modelIdState.text.toString(),
+            reasoningOverride = null,
+            reasoningCapabilitiesOverride = null,
+        )
+        val automaticCapabilities = when {
+            nativeGemini -> GeminiModelCapabilities.resolveReasoning(automaticModel)
+            chatCompletionsRule != null -> RuntimeConfigRepository.reasoningCapabilities(provider, automaticModel)
+            else -> model.reasoningCapabilities
+        }
         reasoningEnabled = if (nativeGemini) automaticCapabilities?.supportedEfforts.orEmpty().isNotEmpty()
             else model.reasoning == true
         selectedReasoningEfforts = automaticCapabilities
@@ -926,7 +938,7 @@ private fun ModelEditDialog(
             ?.toInt(),
         reasoningOverride = reasoningEnabled.takeIf { reasoningOverrideActive },
         reasoningCapabilitiesOverride = if (reasoningOverrideActive && reasoningEnabled) {
-            val canDisable = !nativeGemini && ReasoningEffort.OFF in selectedReasoningEfforts
+            val canDisable = ReasoningEffort.OFF in availableEfforts && ReasoningEffort.OFF in selectedReasoningEfforts
             (model.effectiveReasoningCapabilities ?: ModelReasoningCapabilities()).copy(
                 supportedEfforts = availableEfforts.filter { effort ->
                     effort != ReasoningEffort.OFF && effort in selectedReasoningEfforts
