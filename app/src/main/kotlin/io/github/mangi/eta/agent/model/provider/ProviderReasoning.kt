@@ -26,6 +26,12 @@ internal object ProviderReasoning {
             applyProviderDefault(request, config, sourceType)
             return
         }
+        val hadEnableThinkingFalse = request.opt("enable_thinking") == false
+        if (effort == ReasoningEffort.OFF) {
+            if (request.opt("enable_thinking") == true) request.remove("enable_thinking")
+        } else if (hadEnableThinkingFalse) {
+            request.remove("enable_thinking")
+        }
         when (sourceType) {
             ProviderSourceTypes.BAILIAN -> applyBailian(request, config, effort)
             ProviderSourceTypes.SILICONFLOW -> applySiliconFlow(request, config, effort)
@@ -37,14 +43,7 @@ internal object ProviderReasoning {
             ProviderSourceTypes.STEPFUN -> applyStepFun(request, config, effort)
             ProviderSourceTypes.OPENAI -> applyNamedReasoningEffort(request, effort)
             ProviderSourceTypes.XAI -> applyNamedReasoningEffort(request, effort)
-            ProviderSourceTypes.CUSTOM -> {
-                if (effort == ReasoningEffort.OFF && config.reasoningCapabilities?.supportsEnableThinking == true) {
-                    request.put("enable_thinking", false)
-                    request.remove("reasoning_effort")
-                } else {
-                    applyNamedReasoningEffort(request, effort)
-                }
-            }
+            ProviderSourceTypes.CUSTOM -> applyCustom(request, config, effort, hadEnableThinkingFalse)
         }
     }
 
@@ -297,6 +296,29 @@ internal object ProviderReasoning {
         val reasoning = request.optJSONObject("reasoning") ?: JSONObject()
         reasoning.put("effort", if (effort == ReasoningEffort.OFF) "none" else effort.wireValue)
         request.put("reasoning", reasoning)
+    }
+
+    private fun applyCustom(
+        request: JSONObject,
+        config: AgentModelClient.ModelConfig,
+        effort: ReasoningEffort,
+        hadEnableThinkingFalse: Boolean,
+    ) {
+        val capabilities = config.reasoningCapabilities
+        val supportsEnableThinking = capabilities?.supportsEnableThinking == true
+        if (effort == ReasoningEffort.OFF) {
+            if (supportsEnableThinking) {
+                request.put("enable_thinking", false)
+                request.remove("reasoning_effort")
+            } else {
+                applyNamedReasoningEffort(request, effort)
+            }
+            return
+        }
+        if (supportsEnableThinking && (hadEnableThinkingFalse || capabilities.defaultEnabled == false)) {
+            request.put("enable_thinking", true)
+        }
+        applyNamedReasoningEffort(request, effort)
     }
 
     private fun applyNamedReasoningEffort(request: JSONObject, effort: ReasoningEffort) {

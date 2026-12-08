@@ -350,6 +350,42 @@ class ProviderReasoningTest {
     }
 
     @Test
+    fun openAiCompatibleExplicitEffortClearsConflictingTopLevelEnableThinkingFalse() {
+        for (model in listOf("qwen3.8-max", "deepseek-v4.1-flash", "kimi-k3")) {
+            val bailianRequest = JSONObject().put("enable_thinking", false)
+            ProviderReasoning.applyOpenAiCompatibleRequest(
+                bailianRequest,
+                config(source = ProviderSourceTypes.BAILIAN, model = model, effort = ReasoningEffort.HIGH),
+            )
+            assertEquals("high", bailianRequest.getString("reasoning_effort"))
+            assertFalse(bailianRequest.has("enable_thinking"))
+        }
+
+        val siliconFlowBudgetRequest = JSONObject().put("enable_thinking", false)
+        val nonDisableBudgetConfig = config(
+            source = ProviderSourceTypes.SILICONFLOW,
+            model = "Qwen/Qwen3-8B",
+            effort = ReasoningEffort.HIGH,
+        ).let { base ->
+            base.copy(reasoningCapabilities = base.reasoningCapabilities?.copy(canDisable = false))
+        }
+        ProviderReasoning.applyOpenAiCompatibleRequest(siliconFlowBudgetRequest, nonDisableBudgetConfig)
+        assertEquals(8_192, siliconFlowBudgetRequest.getInt("thinking_budget"))
+        assertFalse(siliconFlowBudgetRequest.has("enable_thinking"))
+
+        val openRouterRequest = JSONObject()
+            .put("enable_thinking", false)
+            .put("reasoning", JSONObject().put("exclude", true))
+        ProviderReasoning.applyOpenAiCompatibleRequest(
+            openRouterRequest,
+            config(source = ProviderSourceTypes.OPENROUTER, effort = ReasoningEffort.HIGH),
+        )
+        assertEquals("high", openRouterRequest.getJSONObject("reasoning").getString("effort"))
+        assertTrue(openRouterRequest.getJSONObject("reasoning").getBoolean("exclude"))
+        assertFalse(openRouterRequest.has("enable_thinking"))
+    }
+
+    @Test
     fun stepFunUsesOnlyVerifiedNamedLevels() {
         val request = JSONObject()
 

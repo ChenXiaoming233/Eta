@@ -19,6 +19,7 @@ import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
+import io.github.mangi.eta.data.model.CustomBody
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
@@ -28,6 +29,7 @@ import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.data.repository.catalog.RemoteModelFetcher
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
 
 class OpenAiChatCompletionsProviderTest {
     @Test
@@ -417,20 +419,12 @@ class OpenAiChatCompletionsProviderTest {
 
     @Test
     fun offUsesTheThinkingSwitchDeclaredByTheGatewayCatalog() {
-        val (switchModel, effortModel) = RemoteModelFetcher.parseOpenAiModels(
-            """{"data":[
-               {"id":"switch-model","supported_parameters":["enable_thinking"],"reasoning_levels":["low","high"]},
-               {"id":"effort-model","reasoning_levels":["none","low","high"]}
-            ]}""",
-        )
+        val (switchModel, _, effortModel) = customGatewayCatalogModels()
 
         fun offRequest(model: Model): JSONObject {
             val capabilities = requireNotNull(ReasoningCapabilityResolver.resolve(ProviderSourceTypes.CUSTOM, model))
             assertTrue(ReasoningEffort.OFF in capabilities.selectableEfforts)
-            val request = providerRequest("https://gateway.example/v1") {
-                it.copy(model = model.modelId, reasoningEffort = ReasoningEffort.OFF, reasoningCapabilities = capabilities)
-            }
-            return OpenAiChatCompletionsProvider.buildRequestJson(request.config, request.messages, request.tools)
+            return buildCustomGatewayRequest(model, ReasoningEffort.OFF)
         }
 
         val overriddenModel = switchModel.copy(
@@ -445,6 +439,105 @@ class OpenAiChatCompletionsProviderTest {
         val request = offRequest(effortModel)
         assertEquals("none", request.getString("reasoning_effort"))
         assertEquals(false, request.has("enable_thinking"))
+    }
+
+    @Test
+    fun customGatewayReconcilesReasoningEffortWithEnableThinkingOverrides() {
+        val (switchModel, defaultDisabledSwitchModel, effortModel) = customGatewayCatalogModels()
+        val disableExtraBody = """{"enable_thinking":false}"""
+        val disableCustomBody = listOf(CustomBody("enable_thinking", JsonPrimitive(false)))
+
+        val defaultRequest = buildCustomGatewayRequest(
+            switchModel,
+            ReasoningEffort.DEFAULT,
+            extraBodyJson = disableExtraBody,
+        )
+        assertEquals(false, defaultRequest.getBoolean("enable_thinking"))
+        assertEquals(false, defaultRequest.has("reasoning_effort"))
+
+        val defaultCustomBodyRequest = buildCustomGatewayRequest(
+            switchModel,
+            ReasoningEffort.DEFAULT,
+            customBody = disableCustomBody,
+        )
+        assertEquals(false, defaultCustomBodyRequest.getBoolean("enable_thinking"))
+        assertEquals(false, defaultCustomBodyRequest.has("reasoning_effort"))
+
+        val plainSwitchHigh = buildCustomGatewayRequest(switchModel, ReasoningEffort.HIGH)
+        assertEquals("high", plainSwitchHigh.getString("reasoning_effort"))
+        assertEquals(false, plainSwitchHigh.has("enable_thinking"))
+
+        for (request in listOf(
+            buildCustomGatewayRequest(switchModel, ReasoningEffort.HIGH, extraBodyJson = disableExtraBody),
+            buildCustomGatewayRequest(switchModel, ReasoningEffort.HIGH, customBody = disableCustomBody),
+            buildCustomGatewayRequest(defaultDisabledSwitchModel, ReasoningEffort.HIGH),
+        )) {
+            assertEquals("high", request.getString("reasoning_effort"))
+            assertEquals(true, request.getBoolean("enable_thinking"))
+        }
+
+        val switchOffRequest = buildCustomGatewayRequest(
+            switchModel,
+            ReasoningEffort.OFF,
+            extraBodyJson = """{"enable_thinking":true,"reasoning_effort":"high"}""",
+        )
+        assertEquals(false, switchOffRequest.getBoolean("enable_thinking"))
+        assertEquals(false, switchOffRequest.has("reasoning_effort"))
+
+        for (request in listOf(
+            buildCustomGatewayRequest(effortModel, ReasoningEffort.HIGH, extraBodyJson = disableExtraBody),
+            buildCustomGatewayRequest(effortModel, ReasoningEffort.HIGH, customBody = disableCustomBody),
+        )) {
+            assertEquals("high", request.getString("reasoning_effort"))
+            assertEquals(false, request.has("enable_thinking"))
+        }
+
+        val effortHighWithManualEnable = buildCustomGatewayRequest(
+            effortModel,
+            ReasoningEffort.HIGH,
+            extraBodyJson = """{"enable_thinking":true}""",
+        )
+        assertEquals("high", effortHighWithManualEnable.getString("reasoning_effort"))
+        assertEquals(true, effortHighWithManualEnable.getBoolean("enable_thinking"))
+
+        val effortOffWithManualEnable = buildCustomGatewayRequest(
+            effortModel,
+            ReasoningEffort.OFF,
+            extraBodyJson = """{"enable_thinking":true}""",
+        )
+        assertEquals("none", effortOffWithManualEnable.getString("reasoning_effort"))
+        assertEquals(false, effortOffWithManualEnable.has("enable_thinking"))
+    }
+
+    private fun customGatewayCatalogModels(): Triple<Model, Model, Model> {
+        val (switchModel, defaultDisabledSwitchModel, effortModel) = RemoteModelFetcher.parseOpenAiModels(
+            """{"data":[
+               {"id":"switch-model","supported_parameters":["enable_thinking"],"reasoning_levels":["low","high"]},
+               {"id":"default-disabled-switch-model","supported_parameters":["enable_thinking"],
+                "reasoning":{"supported_efforts":["low","high"],"default_enabled":false}},
+               {"id":"effort-model","reasoning_levels":["none","low","high"]}
+            ]}""",
+        )
+        return Triple(switchModel, defaultDisabledSwitchModel, effortModel)
+    }
+
+    private fun buildCustomGatewayRequest(
+        model: Model,
+        effort: ReasoningEffort,
+        extraBodyJson: String = "",
+        customBody: List<CustomBody> = emptyList(),
+    ): JSONObject {
+        val capabilities = requireNotNull(ReasoningCapabilityResolver.resolve(ProviderSourceTypes.CUSTOM, model))
+        val request = providerRequest("https://gateway.example/v1") {
+            it.copy(
+                model = model.modelId,
+                reasoningEffort = effort,
+                reasoningCapabilities = capabilities,
+                extraBodyJson = extraBodyJson,
+                customBody = customBody,
+            )
+        }
+        return OpenAiChatCompletionsProvider.buildRequestJson(request.config, request.messages, request.tools)
     }
 
     @Test
